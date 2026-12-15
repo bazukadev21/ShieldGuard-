@@ -13,7 +13,7 @@
     "build": "vite build",
     "prepare:icons": "node scripts/ensure-icons.mjs",
     "electron:dev": "ELECTRON_DEV_URL=http://localhost:3000 electron .",
-    "electron:build": "node scripts/ensure-icons.mjs && vite build && electron-builder --win --x64",
+    "electron:build": "node scripts/ensure-icons.mjs && vite build && electron-builder --win --x64 --publish never",
     "preview": "vite preview",
     "clean": "rm -rf dist release dist-electron server.js",
     "lint": "tsc --noEmit",

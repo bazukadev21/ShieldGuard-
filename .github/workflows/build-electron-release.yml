@@ -72,6 +72,8 @@ jobs:
       - name: Publish Release Asset (on tag or published release)
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
         uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           files: release/ShieldGuardAI.exe
           generate_release_notes: true
