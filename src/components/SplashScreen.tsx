@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, ShieldCheck } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { motion } from 'motion/react';
+import { usePrefersReducedMotion } from '../utils/usePrefersReducedMotion';
 import {
   BOOT_STAGES,
   computeBootProgress,
@@ -35,7 +36,7 @@ const CIRCUIT_PATHS = [
 ];
 
 export function SplashScreen({ isElectron, onComplete }: SplashScreenProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [progress, setProgress] = useState(0);
   const [shieldImgError, setShieldImgError] = useState(false);
   const [tasksDone, setTasksDone] = useState({
@@ -227,115 +228,166 @@ export function SplashScreen({ isElectron, onComplete }: SplashScreenProps) {
 
       {/* Subtle floating digital particles */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        {DIGITAL_PARTICLES.map((p) => (
-          <motion.span
-            key={p.id}
-            style={{ left: p.left, top: p.top }}
-            className={`absolute ${p.size} rounded-full bg-cyan-300/75 shadow-[0_0_8px_#22d3ee]`}
-            animate={
-              prefersReducedMotion
-                ? { opacity: 0.35 }
-                : { y: [0, -20, 0], opacity: [0.15, 0.72, 0.15] }
-            }
-            transition={{
-              duration: p.duration,
-              delay: p.delay,
-              repeat: Infinity,
-              ease: 'easeInOut',
-            }}
-          />
-        ))}
+        {DIGITAL_PARTICLES.map((p) =>
+          prefersReducedMotion ? (
+            <span
+              key={p.id}
+              style={{ left: p.left, top: p.top, opacity: 0.35 }}
+              className={`absolute ${p.size} rounded-full bg-cyan-300/75 shadow-[0_0_8px_#22d3ee]`}
+            />
+          ) : (
+            <motion.span
+              key={p.id}
+              style={{ left: p.left, top: p.top }}
+              className={`absolute ${p.size} rounded-full bg-cyan-300/75 shadow-[0_0_8px_#22d3ee]`}
+              animate={{ y: [0, -20, 0], opacity: [0.15, 0.72, 0.15] }}
+              transition={{
+                duration: p.duration,
+                delay: p.delay,
+                repeat: Infinity,
+                ease: 'easeInOut',
+              }}
+            />
+          ),
+        )}
       </div>
 
       {/* Main Centered Futuristic Boot Module */}
-      <motion.div
-        initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.96 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 flex w-full max-w-xl flex-col items-center text-center"
-      >
-        {/* Multi-Ring Orbital Shield Core with Glass & Metal Reflections */}
-        <div className="relative flex h-60 w-60 sm:h-72 sm:w-72 items-center justify-center">
-          {/* Precision outer tick reticle SVG */}
-          <motion.svg
-            aria-hidden="true"
-            viewBox="0 0 280 280"
-            animate={prefersReducedMotion ? undefined : { rotate: 360 }}
-            transition={{ duration: 28, repeat: Infinity, ease: 'linear' }}
-            className="absolute inset-0 h-full w-full opacity-55"
-          >
-            <circle
-              cx="140"
-              cy="140"
-              r="134"
-              fill="none"
-              stroke="rgba(56,189,248,0.28)"
-              strokeWidth="1"
-              strokeDasharray="3 9"
-            />
-            <circle
-              cx="140"
-              cy="140"
-              r="122"
-              fill="none"
-              stroke="rgba(34,211,238,0.45)"
-              strokeWidth="1.5"
-              strokeDasharray="48 140 24 140"
-              strokeLinecap="round"
-            />
-          </motion.svg>
+      {(() => {
+        const bootModuleContent = (
+          <>
+            {/* Multi-Ring Orbital Shield Core with Glass & Metal Reflections */}
+            <div className="relative flex h-60 w-60 sm:h-72 sm:w-72 items-center justify-center">
+              {/* Precision outer tick reticle SVG */}
+              {prefersReducedMotion ? (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 280 280"
+                  className="absolute inset-0 h-full w-full opacity-55"
+                >
+                  <circle
+                    cx="140"
+                    cy="140"
+                    r="134"
+                    fill="none"
+                    stroke="rgba(56,189,248,0.28)"
+                    strokeWidth="1"
+                    strokeDasharray="3 9"
+                  />
+                  <circle
+                    cx="140"
+                    cy="140"
+                    r="122"
+                    fill="none"
+                    stroke="rgba(34,211,238,0.45)"
+                    strokeWidth="1.5"
+                    strokeDasharray="48 140 24 140"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              ) : (
+                <motion.svg
+                  aria-hidden="true"
+                  viewBox="0 0 280 280"
+                  animate={{ rotate: 360 }}
+                  transition={{ duration: 28, repeat: Infinity, ease: 'linear' }}
+                  className="absolute inset-0 h-full w-full opacity-55"
+                >
+                  <circle
+                    cx="140"
+                    cy="140"
+                    r="134"
+                    fill="none"
+                    stroke="rgba(56,189,248,0.28)"
+                    strokeWidth="1"
+                    strokeDasharray="3 9"
+                  />
+                  <circle
+                    cx="140"
+                    cy="140"
+                    r="122"
+                    fill="none"
+                    stroke="rgba(34,211,238,0.45)"
+                    strokeWidth="1.5"
+                    strokeDasharray="48 140 24 140"
+                    strokeLinecap="round"
+                  />
+                </motion.svg>
+              )}
 
-          {/* Outer luminous orbital ring with orbiting energy node */}
-          <motion.div
-            aria-hidden="true"
-            animate={prefersReducedMotion ? undefined : { rotate: 360 }}
-            transition={{ duration: 9.5, repeat: Infinity, ease: 'linear' }}
-            className="absolute inset-5 rounded-full border border-cyan-400/25 border-t-cyan-300 border-r-sky-400/65 shadow-[0_0_34px_-8px_rgba(34,211,238,0.65)]"
-          >
-            <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-cyan-300 shadow-[0_0_12px_#22d3ee]" />
-          </motion.div>
+              {/* Outer luminous orbital ring with orbiting energy node */}
+              {prefersReducedMotion ? (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-5 rounded-full border border-cyan-400/25 border-t-cyan-300 border-r-sky-400/65 shadow-[0_0_34px_-8px_rgba(34,211,238,0.65)]"
+                >
+                  <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-cyan-300 shadow-[0_0_12px_#22d3ee]" />
+                </div>
+              ) : (
+                <motion.div
+                  aria-hidden="true"
+                  animate={{ rotate: 360 }}
+                  transition={{ duration: 9.5, repeat: Infinity, ease: 'linear' }}
+                  className="absolute inset-5 rounded-full border border-cyan-400/25 border-t-cyan-300 border-r-sky-400/65 shadow-[0_0_34px_-8px_rgba(34,211,238,0.65)]"
+                >
+                  <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-cyan-300 shadow-[0_0_12px_#22d3ee]" />
+                </motion.div>
+              )}
 
-          {/* Inner counter-rotating orbital ring */}
-          <motion.div
-            aria-hidden="true"
-            animate={prefersReducedMotion ? undefined : { rotate: -360 }}
-            transition={{ duration: 6.8, repeat: Infinity, ease: 'linear' }}
-            className="absolute inset-10 rounded-full border border-sky-500/25 border-b-sky-300 border-l-cyan-400/60"
-          >
-            <span className="absolute -bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-sky-300 shadow-[0_0_10px_#38bdf8]" />
-          </motion.div>
+              {/* Inner counter-rotating orbital ring */}
+              {prefersReducedMotion ? (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-10 rounded-full border border-sky-500/25 border-b-sky-300 border-l-cyan-400/60"
+                >
+                  <span className="absolute -bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-sky-300 shadow-[0_0_10px_#38bdf8]" />
+                </div>
+              ) : (
+                <motion.div
+                  aria-hidden="true"
+                  animate={{ rotate: -360 }}
+                  transition={{ duration: 6.8, repeat: Infinity, ease: 'linear' }}
+                  className="absolute inset-10 rounded-full border border-sky-500/25 border-b-sky-300 border-l-cyan-400/60"
+                >
+                  <span className="absolute -bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-sky-300 shadow-[0_0_10px_#38bdf8]" />
+                </motion.div>
+              )}
 
-          {/* Glass & brushed metal reflection disc (centered behind shield) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute flex h-40 w-40 sm:h-48 sm:w-48 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-gradient-to-b from-sky-300/18 via-[#071632]/85 to-[#020817]/95 backdrop-blur-md shadow-[inset_0_1px_22px_rgba(56,189,248,0.42),0_0_32px_-8px_rgba(14,165,233,0.4)]"
-          >
-            {/* Specular diagonal glass sweep */}
-            {!prefersReducedMotion && (
-              <motion.div
-                animate={{ x: ['-150%', '190%'] }}
-                transition={{
-                  duration: 2.8,
-                  repeat: Infinity,
-                  repeatDelay: 1.4,
-                  ease: 'easeInOut',
-                }}
-                className="pointer-events-none absolute inset-y-0 w-16 -skew-x-20 bg-gradient-to-r from-transparent via-white/15 to-transparent"
-              />
-            )}
-          </div>
+              {/* Glass & brushed metal reflection disc (centered behind shield) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute flex h-40 w-40 sm:h-48 sm:w-48 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-gradient-to-b from-sky-300/18 via-[#071632]/85 to-[#020817]/95 backdrop-blur-md shadow-[inset_0_1px_22px_rgba(56,189,248,0.42),0_0_32px_-8px_rgba(14,165,233,0.4)]"
+              >
+                {/* Specular diagonal glass sweep */}
+                {!prefersReducedMotion && (
+                  <motion.div
+                    animate={{ x: ['-150%', '190%'] }}
+                    transition={{
+                      duration: 2.8,
+                      repeat: Infinity,
+                      repeatDelay: 1.4,
+                      ease: 'easeInOut',
+                    }}
+                    className="pointer-events-none absolute inset-y-0 w-16 -skew-x-20 bg-gradient-to-r from-transparent via-white/15 to-transparent"
+                  />
+                )}
+              </div>
 
-          {/* Central bright blue padlock aura */}
-          <motion.div
-            aria-hidden="true"
-            animate={
-              prefersReducedMotion
-                ? undefined
-                : { opacity: [0.5, 0.9, 0.5], scale: [0.95, 1.06, 0.95] }
-            }
-            transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-            className="pointer-events-none absolute h-24 w-24 rounded-full bg-cyan-400/35 blur-2xl"
-          />
+              {/* Central bright blue padlock aura */}
+              {prefersReducedMotion ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-24 w-24 rounded-full bg-cyan-400/35 blur-2xl"
+                />
+              ) : (
+                <motion.div
+                  aria-hidden="true"
+                  animate={{ opacity: [0.5, 0.9, 0.5], scale: [0.95, 1.06, 0.95] }}
+                  transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                  className="pointer-events-none absolute h-24 w-24 rounded-full bg-cyan-400/35 blur-2xl"
+                />
+              )}
+
 
           {/* Metallic silver/black ShieldGuard AI emblem */}
           {!shieldImgError ? (
@@ -432,14 +484,30 @@ export function SplashScreen({ isElectron, onComplete }: SplashScreenProps) {
           </ul>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onCompleteRef.current()}
-          className="mt-6 min-h-[40px] rounded-xl border border-sky-400/20 bg-[#051024]/80 px-5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-400/50 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-        >
-          Omitir
-        </button>
-      </motion.div>
+            <button
+              type="button"
+              onClick={() => onCompleteRef.current()}
+              className="mt-6 min-h-[40px] rounded-xl border border-sky-400/20 bg-[#051024]/80 px-5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-400/50 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              Omitir
+            </button>
+          </>
+        );
+
+        const wrapperClass = 'relative z-10 flex w-full max-w-xl flex-col items-center text-center';
+        return prefersReducedMotion ? (
+          <div className={wrapperClass}>{bootModuleContent}</div>
+        ) : (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className={wrapperClass}
+          >
+            {bootModuleContent}
+          </motion.div>
+        );
+      })()}
     </div>
   );
 }

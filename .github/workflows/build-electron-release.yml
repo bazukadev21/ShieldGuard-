@@ -21,16 +21,29 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (bun.lock)
+        run: bun install --frozen-lockfile
 
       - name: Typecheck & Unit Tests
-        run: npm run lint && npm test
+        run: bun run lint && bun test
 
       - name: Build Vite + Electron NSIS Installer (ShieldGuardAI.exe)
-        run: npm run electron:build
+        run: bun run electron:build
+
+      - name: Verify Generated Windows Installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "release/ShieldGuardAI.exe")) {
+            Write-Error "Expected installer release/ShieldGuardAI.exe was not generated."
+            exit 1
+          }
+          Get-Item "release/ShieldGuardAI.exe" | Select-Object Name, Length, LastWriteTime
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4

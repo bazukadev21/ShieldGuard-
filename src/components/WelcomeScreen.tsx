@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  Info,
   Minus,
   ShieldCheck,
   Square,
@@ -10,29 +9,35 @@ import {
 import { motion } from 'motion/react';
 import welcomeCityBg from '../assets/images/welcome_cyber_city_1797291696510.jpg';
 import { createGuestSession, type GuestSession } from '../utils/analysis';
+import { usePrefersReducedMotion } from '../utils/usePrefersReducedMotion';
 
 interface WelcomeScreenProps {
   isElectron: boolean;
   onContinueGuest: (session: GuestSession) => void;
+  onOpenSignIn: () => void;
 }
 
-export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProps) {
+export function WelcomeScreen({
+  isElectron,
+  onContinueGuest,
+  onOpenSignIn,
+}: WelcomeScreenProps) {
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [isEntering, setIsEntering] = useState(false);
-  const [showAuthNotice, setShowAuthNotice] = useState(false);
   const [isExpandedFrame, setIsExpandedFrame] = useState(false);
   const [windowNotice, setWindowNotice] = useState<string | null>(null);
   const [bgFailed, setBgFailed] = useState(false);
 
   const handleContinueFree = () => {
     if (isEntering) return;
-    setShowAuthNotice(false);
     setWindowNotice(null);
     setIsEntering(true);
     const session = createGuestSession();
 
+    const delay = prefersReducedMotion ? 160 : 760;
     window.setTimeout(() => {
       onContinueGuest(session);
-    }, 760);
+    }, delay);
   };
 
   const handleMinimize = () => {
@@ -40,7 +45,9 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
       window.shieldGuardElectron.minimizeWindow();
       return;
     }
-    setWindowNotice('En la app de Windows (.exe) este botón minimiza la ventana a la barra de tareas.');
+    setWindowNotice(
+      'En la app de Windows (.exe) este botón minimiza la ventana a la barra de tareas.',
+    );
   };
 
   const handleMaximize = () => {
@@ -71,14 +78,12 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
       />
 
       {/* Elegant Windows-Styled Split Container */}
-      <motion.div
-        initial={{ opacity: 0, y: 12, scale: 0.985 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        className={`relative z-10 w-full overflow-hidden rounded-2xl border border-sky-400/45 bg-[#040B1B]/95 backdrop-blur-2xl shadow-[0_0_64px_-14px_rgba(34,211,238,0.45),0_28px_70px_-22px_rgba(2,8,23,0.95)] transition-all duration-200 ${
+      {(() => {
+        const windowShellClass = `relative z-10 w-full overflow-hidden rounded-2xl border border-sky-400/45 bg-[#040B1B]/95 backdrop-blur-2xl shadow-[0_0_64px_-14px_rgba(34,211,238,0.45),0_28px_70px_-22px_rgba(2,8,23,0.95)] transition-all duration-200 ${
           isExpandedFrame ? 'max-w-6xl' : 'max-w-5xl'
-        }`}
-      >
+        }`;
+        const windowContent = (
+          <>
         {/* Top Luminous Cyan Hairline */}
         <div
           aria-hidden="true"
@@ -94,7 +99,7 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
               className="h-5 w-5 object-contain"
             />
             <span className="text-xs font-semibold tracking-wide text-slate-200">
-              ShieldGuard AI · Forge Studio
+              ShieldGuard AI · Forge Estudio
             </span>
           </div>
 
@@ -172,12 +177,19 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
             <div className="relative z-10 flex flex-col items-center">
               <div className="relative flex h-56 w-56 sm:h-64 sm:w-64 items-center justify-center">
                 <div className="absolute inset-4 rounded-full bg-cyan-400/25 blur-3xl" />
-                <motion.div
-                  aria-hidden="true"
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
-                  className="absolute inset-2 rounded-full border border-cyan-400/30 border-t-cyan-300/90"
-                />
+                {prefersReducedMotion ? (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-2 rounded-full border border-cyan-400/30 border-t-cyan-300/90"
+                  />
+                ) : (
+                  <motion.div
+                    aria-hidden="true"
+                    animate={{ rotate: 360 }}
+                    transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
+                    className="absolute inset-2 rounded-full border border-cyan-400/30 border-t-cyan-300/90"
+                  />
+                )}
                 <div className="absolute inset-8 rounded-full border border-sky-400/25" />
                 <img
                   src="./icon.png"
@@ -206,28 +218,34 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
                 Tu seguridad, nuestra prioridad.
               </p>
 
-              <div className="mt-8 space-y-3.5">
+              <div className="mt-8 space-y-3">
                 {/* Primary CTA: Continue Free Without Account */}
-                <button
-                  type="button"
-                  onClick={handleContinueFree}
-                  disabled={isEntering}
-                  className={`group relative flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-400 px-6 py-3.5 text-sm sm:text-base font-bold text-white transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
-                    isEntering
-                      ? 'brightness-125 shadow-[0_0_40px_rgba(34,211,238,0.95)] scale-[0.99]'
-                      : 'shadow-[0_0_26px_-4px_rgba(56,189,248,0.75)] hover:brightness-110 hover:shadow-[0_0_36px_rgba(34,211,238,0.95)]'
-                  }`}
-                >
-                  <ShieldCheck className="h-5 w-5 shrink-0" />
-                  <span>Continuar gratis sin cuenta</span>
-                </button>
+                <div>
+                  <button
+                    type="button"
+                    onClick={handleContinueFree}
+                    disabled={isEntering}
+                    className={`group relative flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-400 px-6 py-3.5 text-sm sm:text-base font-bold text-white transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
+                      isEntering
+                        ? 'brightness-125 shadow-[0_0_40px_rgba(34,211,238,0.95)] scale-[0.99]'
+                        : 'shadow-[0_0_26px_-4px_rgba(56,189,248,0.75)] hover:brightness-110 hover:shadow-[0_0_36px_rgba(34,211,238,0.95)]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-5 w-5 shrink-0" />
+                    <span>Continuar gratis sin cuenta</span>
+                  </button>
 
-                {/* Secondary CTA: Sign In (Honest Provider State) */}
+                  <p className="mt-2 px-1 text-center text-xs leading-relaxed text-slate-300/85">
+                    Puedes comenzar gratis. Algunas funciones avanzadas requerirán iniciar sesión
+                  </p>
+                </div>
+
+                {/* Secondary CTA: Sign In */}
                 <button
                   type="button"
                   onClick={() => {
                     setWindowNotice(null);
-                    setShowAuthNotice((prev) => !prev);
+                    onOpenSignIn();
                   }}
                   disabled={isEntering}
                   className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-cyan-400/45 bg-[#061124] px-6 py-3.5 text-sm sm:text-base font-semibold text-slate-100 transition-colors hover:border-cyan-300 hover:bg-[#0A1A36] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 disabled:opacity-60"
@@ -241,33 +259,6 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
                 No necesitas una cuenta Microsoft para comenzar.
               </p>
 
-              {/* Honest Sign-In Coming Soon Notice (never simulates fake login) */}
-              {showAuthNotice && (
-                <div
-                  role="status"
-                  className="mt-5 rounded-xl border border-cyan-400/35 bg-[#07152C]/90 p-4 text-xs leading-relaxed text-slate-200"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
-                    <div className="space-y-2">
-                      <p className="font-semibold text-white">
-                        Inicio de sesión con cuenta — Próximamente
-                      </p>
-                      <p className="text-slate-300">
-                        Aún no hay un proveedor de autenticación configurado en esta versión. Puedes acceder de inmediato con protección completa mediante una sesión local de invitado.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setShowAuthNotice(false)}
-                        className="font-medium text-cyan-300 hover:text-cyan-200"
-                      >
-                        Entendido
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {windowNotice && (
                 <p className="mt-4 text-center text-xs text-sky-300/90">
                   {windowNotice}
@@ -278,39 +269,78 @@ export function WelcomeScreen({ isElectron, onContinueGuest }: WelcomeScreenProp
         </div>
 
         {/* Transition Overlay when entering Dashboard ("Preparando ShieldGuard AI...") */}
-        {isEntering && (
-          <motion.div
-            data-testid="welcome-transition-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.25 }}
-            className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#020817]/92 backdrop-blur-xl"
-          >
-            <div className="relative flex h-36 w-36 items-center justify-center">
-              <motion.div
-                aria-hidden="true"
-                animate={{ rotate: 360 }}
-                transition={{ duration: 1.4, repeat: Infinity, ease: 'linear' }}
-                className="absolute inset-0 rounded-full border-2 border-cyan-400/20 border-t-cyan-300 shadow-[0_0_28px_rgba(34,211,238,0.65)]"
-              />
-              <motion.img
-                src="./icon.png"
-                alt="ShieldGuard AI"
-                initial={{ scale: 0.88 }}
-                animate={{ scale: 1.05 }}
-                transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-                className="h-24 w-24 object-contain drop-shadow-[0_0_28px_rgba(56,189,248,0.85)]"
-              />
+        {isEntering &&
+          (prefersReducedMotion ? (
+            <div
+              data-testid="welcome-transition-overlay"
+              className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#020817]/95 backdrop-blur-xl"
+            >
+              <div className="relative flex h-36 w-36 items-center justify-center">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full border-2 border-cyan-400/20 border-t-cyan-300 shadow-[0_0_28px_rgba(34,211,238,0.65)]"
+                />
+                <img
+                  src="./icon.png"
+                  alt="ShieldGuard AI"
+                  className="h-24 w-24 object-contain drop-shadow-[0_0_28px_rgba(56,189,248,0.85)]"
+                />
+              </div>
+              <p className="mt-4 text-base font-semibold tracking-wide text-white">
+                Preparando ShieldGuard AI...
+              </p>
+              <p className="mt-1 text-xs text-cyan-300/90">
+                Iniciando sesión local de invitado
+              </p>
             </div>
-            <p className="mt-4 text-base font-semibold tracking-wide text-white">
-              Preparando ShieldGuard AI...
-            </p>
-            <p className="mt-1 text-xs text-cyan-300/90">
-              Iniciando sesión local de invitado
-            </p>
+          ) : (
+            <motion.div
+              data-testid="welcome-transition-overlay"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.22 }}
+              className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#020817]/95 backdrop-blur-xl"
+            >
+              <div className="relative flex h-36 w-36 items-center justify-center">
+                <motion.div
+                  aria-hidden="true"
+                  animate={{ rotate: 360 }}
+                  transition={{ duration: 1.4, repeat: Infinity, ease: 'linear' }}
+                  className="absolute inset-0 rounded-full border-2 border-cyan-400/20 border-t-cyan-300 shadow-[0_0_28px_rgba(34,211,238,0.65)]"
+                />
+                <motion.img
+                  src="./icon.png"
+                  alt="ShieldGuard AI"
+                  initial={{ scale: 0.88 }}
+                  animate={{ scale: 1.05 }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-24 w-24 object-contain drop-shadow-[0_0_28px_rgba(56,189,248,0.85)]"
+                />
+              </div>
+              <p className="mt-4 text-base font-semibold tracking-wide text-white">
+                Preparando ShieldGuard AI...
+              </p>
+              <p className="mt-1 text-xs text-cyan-300/90">
+                Iniciando sesión local de invitado
+              </p>
+            </motion.div>
+          ))}
+          </>
+        );
+
+        return prefersReducedMotion ? (
+          <div className={windowShellClass}>{windowContent}</div>
+        ) : (
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className={windowShellClass}
+          >
+            {windowContent}
           </motion.div>
-        )}
-      </motion.div>
+        );
+      })()}
     </div>
   );
 }

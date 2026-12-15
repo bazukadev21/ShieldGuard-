@@ -4,10 +4,13 @@ import {
   CheckCircle2,
   FolderOpen,
   Lock,
+  LogOut,
   Plus,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Trash2,
+  UserCheck,
   Zap,
 } from 'lucide-react';
 import { MONITORED_APPS } from '../utils/analysis';
@@ -31,6 +34,12 @@ interface SettingsPanelProps {
   onSaveElectronConfig: (e: React.FormEvent) => Promise<void>;
   electronConfigStatus: string;
   onOpenExternalUrl: (url: string) => void;
+  userEmail?: string | null;
+  isAuthenticated?: boolean;
+  emailVerified?: boolean;
+  onOpenSignIn?: () => void;
+  onSignOut?: () => void;
+  onResendVerification?: () => Promise<void>;
 }
 
 export function SettingsPanel({
@@ -52,8 +61,15 @@ export function SettingsPanel({
   onSaveElectronConfig,
   electronConfigStatus,
   onOpenExternalUrl,
+  userEmail = null,
+  isAuthenticated = false,
+  emailVerified = false,
+  onOpenSignIn,
+  onSignOut,
+  onResendVerification,
 }: SettingsPanelProps) {
   const [newDomain, setNewDomain] = useState('');
+  const [verificationFeedback, setVerificationFeedback] = useState<string | null>(null);
   const [healthStatus, setHealthStatus] = useState<{
     checked: boolean;
     ok: boolean;
@@ -375,6 +391,88 @@ export function SettingsPanel({
 
             <section className="rounded-2xl border border-sky-400/20 bg-[#0A1428]/75 p-6 backdrop-blur-xl shadow-[0_12px_36px_-18px_rgba(14,165,233,0.35)]">
               <div className="flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-violet-300" />
+                <h2 className="text-sm font-semibold text-white">
+                  Cuenta ShieldGuard AI (Firebase)
+                </h2>
+              </div>
+
+              {isAuthenticated ? (
+                <div className="mt-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/30 bg-emerald-950/20 px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-white">{userEmail || 'Cuenta autenticada'}</p>
+                      <p className="mt-0.5 text-[11px] text-emerald-300">
+                        Sesión verificada · Funciones de IA desbloqueadas
+                      </p>
+                    </div>
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                  </div>
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      onClick={onSignOut}
+                      className="inline-flex items-center gap-2 rounded-xl border border-red-400/30 bg-[#1B0D18]/80 px-3.5 py-2 text-xs font-semibold text-red-300 transition-colors hover:border-red-400/60"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Cerrar sesión</span>
+                    </button>
+                  )}
+                </div>
+              ) : userEmail && !emailVerified ? (
+                <div className="mt-3 space-y-3">
+                  <p className="text-xs leading-relaxed text-amber-200">
+                    La cuenta <span className="font-mono text-white">{userEmail}</span> aún requiere confirmar el correo de verificación enviado por Firebase.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {onResendVerification && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onResendVerification().then(() => {
+                            setVerificationFeedback('Correo de verificación reenviado.');
+                          });
+                        }}
+                        className="rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 px-3.5 py-2 text-xs font-bold text-white"
+                      >
+                        Reenviar verificación
+                      </button>
+                    )}
+                    {onSignOut && (
+                      <button
+                        type="button"
+                        onClick={onSignOut}
+                        className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                      >
+                        Cerrar sesión
+                      </button>
+                    )}
+                  </div>
+                  {verificationFeedback && (
+                    <p className="text-xs text-emerald-300">{verificationFeedback}</p>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <p className="text-xs leading-relaxed text-slate-300/85">
+                    Actualmente usas ShieldGuard AI en modo invitado gratuito. Inicia sesión con correo, Microsoft o GitHub para habilitar las funciones avanzadas de inteligencia artificial.
+                  </p>
+                  {onOpenSignIn && (
+                    <button
+                      type="button"
+                      onClick={onOpenSignIn}
+                      className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-500 px-4 py-2 text-xs font-bold text-white shadow-[0_0_20px_-6px_rgba(168,85,247,0.75)] hover:brightness-110"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>Iniciar sesión o crear cuenta</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-sky-400/20 bg-[#0A1428]/75 p-6 backdrop-blur-xl shadow-[0_12px_36px_-18px_rgba(14,165,233,0.35)]">
+              <div className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-sky-400" />
                 <h2 className="text-sm font-semibold text-white">
                   Compilación Windows 10 / 11 (.exe)
@@ -384,7 +482,7 @@ export function SettingsPanel({
                 Empaquetado con <span className="font-mono text-sky-300">electron-builder</span>, icono multi-resolución <span className="font-mono text-sky-300">build/icon.ico</span> y permisos nativos <span className="font-mono text-sky-300">desktopCapturer</span>.
               </p>
               <pre className="mt-3 overflow-x-auto rounded-xl border border-sky-400/20 bg-[#050C1B]/90 p-3 font-mono text-xs text-cyan-300">
-                npm run electron:build
+                bun run electron:build
               </pre>
               <p className="mt-2 text-xs text-slate-400">
                 Instalador generado: <span className="font-mono text-slate-200">release/ShieldGuardAI.exe</span>

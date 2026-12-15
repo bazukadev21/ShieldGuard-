@@ -22,6 +22,7 @@ interface UrlAnalyzerPanelProps {
   onAddAllowlistDomain: (domain: string) => void;
   onRecordResult: (analysis: SecurityAnalysis, sourceLabel: string) => void;
   onError: (banner: { titulo: string; detalles: string[] }) => void;
+  onRequireAuth?: (onAuthed: () => void, featureLabel: string) => void;
 }
 
 const SAMPLE_INPUTS = [
@@ -45,6 +46,7 @@ export function UrlAnalyzerPanel({
   onAddAllowlistDomain,
   onRecordResult,
   onError,
+  onRequireAuth,
 }: UrlAnalyzerPanelProps) {
   const [content, setContent] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -78,20 +80,7 @@ export function UrlAnalyzerPanel({
     onRecordResult(analysis, hostname ? `URL/Texto (${hostname})` : 'Analizador Local');
   };
 
-  const runDeepAnalysis = async () => {
-    const trimmed = content.trim();
-    if (!trimmed) {
-      onError({
-        titulo: 'Ingresa una URL o mensaje para analizar',
-        detalles: [
-          'Pega un enlace web, correo electrónico o mensaje sospechoso.',
-          'ShieldGuard AI evaluará dominio, suplantación e ingeniería social.',
-          'Puedes usar cualquiera de los botones de ejemplo.',
-        ],
-      });
-      return;
-    }
-
+  const executeDeepAnalysis = async (trimmed: string) => {
     setIsAnalyzing(true);
     const hostname = extractHostnameFromInput(trimmed);
 
@@ -157,6 +146,30 @@ export function UrlAnalyzerPanel({
     } finally {
       setIsAnalyzing(false);
     }
+  };
+
+  const runDeepAnalysis = () => {
+    const trimmed = content.trim();
+    if (!trimmed) {
+      onError({
+        titulo: 'Ingresa una URL o mensaje para analizar',
+        detalles: [
+          'Pega un enlace web, correo electrónico o mensaje sospechoso.',
+          'ShieldGuard AI evaluará dominio, suplantación e ingeniería social.',
+          'Puedes usar cualquiera de los botones de ejemplo.',
+        ],
+      });
+      return;
+    }
+
+    if (onRequireAuth) {
+      onRequireAuth(() => {
+        void executeDeepAnalysis(trimmed);
+      }, 'Análisis Profundo IA');
+      return;
+    }
+
+    void executeDeepAnalysis(trimmed);
   };
 
   const canAddHostname =

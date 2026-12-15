@@ -74,9 +74,9 @@ export function HomeDashboard({
       {/* 4-column KPI Strip with luminous cyan/violet edge accents */}
       <section
         aria-label="Resumen de protección"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
-        <div className="relative overflow-hidden flex items-center gap-4 rounded-2xl border border-cyan-400/35 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_26px_-10px_rgba(34,211,238,0.45),0_8px_28px_-14px_rgba(139,92,246,0.4)] transition-colors hover:border-cyan-300/60">
+        <div className="relative overflow-hidden flex min-h-[88px] items-center gap-4 rounded-2xl border border-cyan-400/35 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_26px_-10px_rgba(34,211,238,0.45),0_8px_28px_-14px_rgba(139,92,246,0.4)] transition-colors hover:border-cyan-300/60">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/80 to-transparent" />
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-sky-400/45 bg-sky-500/15 text-sky-400 shadow-[0_0_16px_-4px_rgba(56,189,248,0.5)]">
             <ShieldCheck className="h-6 w-6" />
@@ -89,7 +89,7 @@ export function HomeDashboard({
           </div>
         </div>
 
-        <div className="relative overflow-hidden flex items-center gap-4 rounded-2xl border border-violet-400/35 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_26px_-10px_rgba(139,92,246,0.45),0_8px_28px_-14px_rgba(244,63,94,0.35)] transition-colors hover:border-violet-300/60">
+        <div className="relative overflow-hidden flex min-h-[88px] items-center gap-4 rounded-2xl border border-violet-400/35 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_26px_-10px_rgba(139,92,246,0.45),0_8px_28px_-14px_rgba(244,63,94,0.35)] transition-colors hover:border-violet-300/60">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/80 to-transparent" />
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-rose-400/45 bg-rose-500/15 text-rose-400 shadow-[0_0_16px_-4px_rgba(244,63,94,0.45)]">
             <Biohazard className="h-6 w-6" />
@@ -102,7 +102,7 @@ export function HomeDashboard({
           </div>
         </div>
 
-        <div className="relative overflow-hidden flex items-center gap-4 rounded-2xl border border-amber-400/35 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_26px_-10px_rgba(251,191,36,0.35),0_8px_28px_-14px_rgba(139,92,246,0.35)] transition-colors hover:border-amber-300/60">
+        <div className="relative overflow-hidden flex min-h-[88px] items-center gap-4 rounded-2xl border border-amber-400/35 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_26px_-10px_rgba(251,191,36,0.35),0_8px_28px_-14px_rgba(139,92,246,0.35)] transition-colors hover:border-amber-300/60">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-400/75 to-transparent" />
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-amber-400/45 bg-amber-500/15 text-amber-400 shadow-[0_0_16px_-4px_rgba(251,191,36,0.45)]">
             <AlertTriangle className="h-6 w-6" />
@@ -115,21 +115,21 @@ export function HomeDashboard({
           </div>
         </div>
 
-        <div className="relative overflow-hidden flex items-center gap-4 rounded-2xl border border-violet-400/45 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_28px_-10px_rgba(167,139,250,0.55)] transition-colors hover:border-violet-300/75">
+        <div className="relative overflow-hidden flex min-h-[88px] items-center gap-4 rounded-2xl border border-violet-400/45 bg-[#0A1428]/78 px-4 py-4 backdrop-blur-xl shadow-[0_0_28px_-10px_rgba(167,139,250,0.55)] transition-colors hover:border-violet-300/75">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/90 to-transparent" />
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-violet-400/50 bg-violet-500/20 text-violet-300 shadow-[0_0_16px_-4px_rgba(167,139,250,0.6)]">
             <Rocket className="h-6 w-6" />
           </div>
           <div className="min-w-0">
             <p className="truncate text-xs font-medium text-slate-300">Rendimiento del Escudo</p>
-            <p className="mt-0.5 text-xl font-bold tracking-tight text-white">
+            <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-white">
               {posture.label}
             </p>
           </div>
         </div>
       </section>
 
-      {/* Main 2-column grid matching reference artwork */}
+      {/* Main 2-column grid matching original balanced proportions */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
         {/* Left 8-column Primary Stack */}
         <div className="space-y-5 lg:col-span-8">

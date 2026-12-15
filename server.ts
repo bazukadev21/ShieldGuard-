@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -90,6 +91,12 @@ function getFriendlyApiError(err: unknown): { status: number; titulo: string; de
 
 async function createServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/favicon.ico', (_req, res) => {
@@ -134,6 +141,22 @@ async function createServer() {
       }
 
       const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+      if (!cleanBase64 || cleanBase64.length > 14_000_000) {
+        res.status(413).json({
+          titulo: 'Imagen demasiado grande o inválida',
+          detalles: [
+            'La captura supera el tamaño máximo permitido (10 MB).',
+            'Reduce la resolución e intenta nuevamente.',
+            'ShieldGuard AI continúa protegido.',
+          ],
+        });
+        return;
+      }
+
+      const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+      const safeMime =
+        typeof mimeType === 'string' && allowedMimes.has(mimeType) ? mimeType : 'image/png';
+
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
@@ -143,8 +166,10 @@ async function createServer() {
         },
       });
 
-      const promptText = contextNote
-        ? `Analiza esta captura de pantalla (${String(contextNote)}) buscando estafas, phishing, URLs falsas o ingeniería social.`
+      const safeContext =
+        typeof contextNote === 'string' ? contextNote.trim().slice(0, 120) : '';
+      const promptText = safeContext
+        ? `Analiza esta captura de pantalla (${safeContext}) buscando estafas, phishing, URLs falsas o ingeniería social.`
         : 'Analiza esta captura de pantalla en busca de estafas, phishing, URLs falsas o ingeniería social.';
 
       const response = await ai.models.generateContent({
@@ -153,7 +178,7 @@ async function createServer() {
           parts: [
             {
               inlineData: {
-                mimeType: typeof mimeType === 'string' && mimeType.startsWith('image/') ? mimeType : 'image/png',
+                mimeType: safeMime,
                 data: cleanBase64,
               },
             },
@@ -389,6 +414,7 @@ async function createServer() {
     res.status(201).json({ ok: true, item });
   });
 
+  const httpServer = http.createServer(app);
   const distDir = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
@@ -400,13 +426,16 @@ async function createServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ShieldGuard AI server listening on http://localhost:${PORT}`);
   });
 }

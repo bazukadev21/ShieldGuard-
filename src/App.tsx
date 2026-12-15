@@ -6,19 +6,30 @@ import {
   History,
   Home,
   Lightbulb,
+  LogIn,
   Monitor,
   ScanSearch,
   Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Upload,
+  UserCircle2,
 } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import { AiAssistantPanel } from './components/AiAssistantPanel';
+import {
+  AuthRequiredModal,
+  type AuthHandlers,
+  type AuthModalView,
+} from './components/AuthRequiredModal';
 import { CyberBackdrop } from './components/CyberBackdrop';
 import { FeedbackPanel } from './components/FeedbackPanel';
+import { ForgeStudioPanel } from './components/ForgeStudioPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { HomeDashboard } from './components/HomeDashboard';
+import { ProfilePanel } from './components/ProfilePanel';
 import { RiskAlertModal } from './components/RiskAlertModal';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SplashScreen } from './components/SplashScreen';
@@ -44,6 +55,18 @@ import {
   readImageFileAsFrame,
   type CapturedFrame,
 } from './utils/capture';
+import {
+  completeFirebaseRedirectIfPresent,
+  isFirebaseUserVerifiedForAccess,
+  resendFirebaseVerificationEmail,
+  sendFirebasePasswordReset,
+  signInWithFirebaseEmail,
+  signInWithFirebaseGithub,
+  signInWithFirebaseMicrosoft,
+  signOutFromFirebase,
+  signUpWithFirebaseEmail,
+  subscribeToFirebaseAuth,
+} from './utils/firebase';
 
 type ActiveTab =
   | 'home'
@@ -52,7 +75,9 @@ type ActiveTab =
   | 'protection'
   | 'history'
   | 'feedback'
-  | 'settings';
+  | 'profile'
+  | 'settings'
+  | 'forgestudio';
 
 const HISTORY_STORAGE_KEY = 'shieldguard_scan_history_v1';
 const ALLOWLIST_STORAGE_KEY = 'shieldguard_allowlist_v1';
@@ -75,7 +100,9 @@ const NAV_ITEMS: {
   { id: 'protection', label: 'Protección', Icon: Shield },
   { id: 'history', label: 'Historial', Icon: History },
   { id: 'feedback', label: 'Sugerencias', Icon: Lightbulb },
+  { id: 'profile', label: 'Tu Perfil', Icon: UserCircle2 },
   { id: 'settings', label: 'Ajustes', Icon: Settings },
+  { id: 'forgestudio', label: 'Forge Estudio', Icon: Sparkles },
 ];
 
 export default function App() {
@@ -159,9 +186,94 @@ export default function App() {
   const [electronAutoLaunch, setElectronAutoLaunch] = useState<boolean>(false);
   const [electronConfigStatus, setElectronConfigStatus] = useState<string>('');
 
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [profileDisplayNameOverride, setProfileDisplayNameOverride] = useState<string | null>(
+    null,
+  );
+  const [authModal, setAuthModal] = useState<{
+    open: boolean;
+    initialView: AuthModalView;
+    featureLabel?: string;
+  }>({ open: false, initialView: 'gate' });
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isScanningRef = useRef<boolean>(false);
   isScanningRef.current = isScanning;
+  const pendingAuthActionRef = useRef<(() => void) | null>(null);
+
+  const isAuthenticated = isFirebaseUserVerifiedForAccess(firebaseUser);
+
+  useEffect(() => {
+    void completeFirebaseRedirectIfPresent();
+    const unsubscribe = subscribeToFirebaseAuth((user) => {
+      setFirebaseUser(user);
+      setProfileDisplayNameOverride(null);
+    });
+    return unsubscribe;
+  }, []);
+
+  const authHandlers: AuthHandlers = useMemo(
+    () => ({
+      isConfigured: true,
+      userEmail: firebaseUser?.email ?? null,
+      emailVerified: Boolean(firebaseUser?.emailVerified),
+      signInWithEmail: signInWithFirebaseEmail,
+      signUpWithEmail: signUpWithFirebaseEmail,
+      sendPasswordReset: sendFirebasePasswordReset,
+      resendVerificationEmail: resendFirebaseVerificationEmail,
+      signInWithMicrosoft: signInWithFirebaseMicrosoft,
+      signInWithGithub: signInWithFirebaseGithub,
+    }),
+    [firebaseUser],
+  );
+
+  const requireAuthForFeature = useCallback(
+    (action: () => void, featureLabel: string) => {
+      if (isAuthenticated) {
+        action();
+        return;
+      }
+      pendingAuthActionRef.current = action;
+      setAuthModal({
+        open: true,
+        initialView: 'gate',
+        featureLabel,
+      });
+    },
+    [isAuthenticated],
+  );
+
+  const handleCloseAuthModal = useCallback(() => {
+    pendingAuthActionRef.current = null;
+    setAuthModal((prev) => ({ ...prev, open: false }));
+  }, []);
+
+  const handleAuthSuccess = useCallback(() => {
+    setAuthModal((prev) => ({ ...prev, open: false }));
+    setScreenPhase('dashboard');
+    const pending = pendingAuthActionRef.current;
+    pendingAuthActionRef.current = null;
+    if (pending) pending();
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutFromFirebase().catch(() => {});
+    setAutoShield(false);
+    if (activeTab === 'assistant') {
+      setActiveTab('home');
+    }
+  }, [activeTab]);
+
+  const navigateToTab = useCallback(
+    (tab: ActiveTab) => {
+      if (tab === 'assistant') {
+        requireAuthForFeature(() => setActiveTab('assistant'), 'ShieldBot AI');
+        return;
+      }
+      setActiveTab(tab);
+    },
+    [requireAuthForFeature],
+  );
 
   const handleSplashComplete = useCallback(() => {
     setScreenPhase('welcome');
@@ -396,7 +508,10 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void handleManualScreenScan('Atajo Ctrl+Shift+S');
+        requireAuthForFeature(
+          () => void handleManualScreenScan('Atajo Ctrl+Shift+S'),
+          'Análisis Inteligente de Pantalla',
+        );
       }
     };
 
@@ -416,21 +531,23 @@ export default function App() {
           const file = item.getAsFile();
           if (file) {
             e.preventDefault();
-            void readImageFileAsFrame(file)
-              .then((frame) => {
-                frame.sourceLabel = 'Portapapeles (Ctrl + V)';
-                return analyzeCapturedFrame(frame, true);
-              })
-              .catch(() => {
-                setErrorBanner({
-                  titulo: 'No se pudo leer la imagen del portapapeles',
-                  detalles: [
-                    'Copia nuevamente una captura con Win + Shift + S o Imprimir Pantalla.',
-                    'Luego presiona Ctrl + V dentro de ShieldGuard AI.',
-                    'También puedes usar el botón Subir Captura.',
-                  ],
+            requireAuthForFeature(() => {
+              void readImageFileAsFrame(file)
+                .then((frame) => {
+                  frame.sourceLabel = 'Portapapeles (Ctrl + V)';
+                  return analyzeCapturedFrame(frame, true);
+                })
+                .catch(() => {
+                  setErrorBanner({
+                    titulo: 'No se pudo leer la imagen del portapapeles',
+                    detalles: [
+                      'Copia nuevamente una captura con Win + Shift + S o Imprimir Pantalla.',
+                      'Luego presiona Ctrl + V dentro de ShieldGuard AI.',
+                      'También puedes usar el botón Subir Captura.',
+                    ],
+                  });
                 });
-              });
+            }, 'Análisis Visual IA');
             return;
           }
         }
@@ -441,7 +558,10 @@ export default function App() {
     window.addEventListener('paste', onPaste);
 
     const unsubscribeElectron = window.shieldGuardElectron?.onHotkeyScan((origin) => {
-      void handleManualScreenScan(origin || 'Atajo Global');
+      requireAuthForFeature(
+        () => void handleManualScreenScan(origin || 'Atajo Global'),
+        'Análisis Inteligente de Pantalla',
+      );
     });
 
     return () => {
@@ -449,7 +569,7 @@ export default function App() {
       window.removeEventListener('paste', onPaste);
       if (unsubscribeElectron) unsubscribeElectron();
     };
-  }, [handleManualScreenScan, analyzeCapturedFrame]);
+  }, [handleManualScreenScan, analyzeCapturedFrame, requireAuthForFeature]);
 
   // Smart Auto Shield loop (checks every 20s; in Electron filters by enabledApps window titles)
   useEffect(() => {
@@ -488,7 +608,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [autoShield, isElectron, enabledApps, analyzeCapturedFrame]);
 
-  const handleToggleAutoShield = async () => {
+  const executeToggleAutoShield = async () => {
     const next = !autoShield;
     setAutoShield(next);
     if (isElectron && window.shieldGuardElectron) {
@@ -498,6 +618,17 @@ export default function App() {
         // Ignore persistence error
       }
     }
+  };
+
+  const handleToggleAutoShield = () => {
+    if (!autoShield) {
+      requireAuthForFeature(
+        () => void executeToggleAutoShield(),
+        'Escudo Automático Inteligente',
+      );
+      return;
+    }
+    void executeToggleAutoShield();
   };
 
   const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -589,10 +720,27 @@ export default function App() {
 
   if (screenPhase === 'welcome') {
     return (
-      <WelcomeScreen
-        isElectron={isElectron}
-        onContinueGuest={handleContinueGuest}
-      />
+      <>
+        <WelcomeScreen
+          isElectron={isElectron}
+          onContinueGuest={handleContinueGuest}
+          onOpenSignIn={() =>
+            setAuthModal({
+              open: true,
+              initialView: 'login',
+              featureLabel: 'Tu cuenta ShieldGuard AI',
+            })
+          }
+        />
+        <AuthRequiredModal
+          open={authModal.open}
+          initialView={authModal.initialView}
+          featureLabel={authModal.featureLabel}
+          auth={authHandlers}
+          onClose={handleCloseAuthModal}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      </>
     );
   }
 
@@ -638,20 +786,31 @@ export default function App() {
           <nav aria-label="Menú principal" className="mt-2 space-y-1.5">
             {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
+              const isForgeItem = id === 'forgestudio';
               return (
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => navigateToTab(id)}
                   className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
-                    active
-                      ? 'border border-sky-400/45 bg-gradient-to-r from-sky-500/35 via-blue-600/20 to-transparent text-white shadow-[0_0_22px_-6px_rgba(56,189,248,0.75)]'
-                      : 'border border-transparent text-slate-300/80 hover:bg-sky-500/10 hover:text-white'
+                    isForgeItem
+                      ? active
+                        ? 'border border-violet-400/55 bg-gradient-to-r from-violet-600/35 via-purple-600/20 to-transparent text-slate-100 shadow-[0_0_22px_-6px_rgba(168,85,247,0.75)]'
+                        : 'border border-transparent text-slate-300/85 hover:bg-violet-500/12 hover:text-slate-100'
+                      : active
+                        ? 'border border-sky-400/45 bg-gradient-to-r from-sky-500/35 via-blue-600/20 to-transparent text-white shadow-[0_0_22px_-6px_rgba(56,189,248,0.75)]'
+                        : 'border border-transparent text-slate-300/80 hover:bg-sky-500/10 hover:text-white'
                   }`}
                 >
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-cyan-300' : 'text-slate-400'
+                      isForgeItem
+                        ? active
+                          ? 'text-violet-300'
+                          : 'text-slate-300/80'
+                        : active
+                          ? 'text-cyan-300'
+                          : 'text-slate-400'
                     }`}
                   />
                   <span>{label}</span>
@@ -705,7 +864,7 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Workspace Header + Mobile Navigation */}
         <header className="border-b border-sky-400/10 bg-[#050B18]/65 backdrop-blur-md lg:border-b-0 lg:bg-transparent lg:backdrop-blur-none">
-          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 pt-5 pb-3 lg:px-8 lg:pt-7 lg:pb-4">
+          <div className="mx-auto flex w-full max-w-[1320px] items-center justify-between gap-4 px-5 pt-5 pb-3 lg:px-8 lg:pt-7 lg:pb-4">
             <div className="flex items-center gap-3">
               <img
                 src="./icon.png"
@@ -723,9 +882,41 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              {isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  title={`Ver Tu Perfil (${firebaseUser?.email || 'Cuenta'})`}
+                  className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-violet-400/35 bg-[#0D0821]/85 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/60 hover:text-white whitespace-nowrap"
+                >
+                  <UserCircle2 className="h-3.5 w-3.5 text-cyan-300" />
+                  <span className="max-w-[140px] truncate">
+                    {profileDisplayNameOverride ||
+                      firebaseUser?.displayName ||
+                      firebaseUser?.email ||
+                      'Tu Perfil'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAuthModal({
+                      open: true,
+                      initialView: 'login',
+                      featureLabel: 'Tu cuenta ShieldGuard AI',
+                    })
+                  }
+                  className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#0D0821]/85 px-3 py-1.5 text-xs font-semibold text-violet-200 transition-colors hover:border-cyan-400/60 hover:text-white whitespace-nowrap"
+                >
+                  <LogIn className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>Iniciar sesión</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setActiveTab('assistant')}
+                onClick={() => navigateToTab('assistant')}
                 className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/35 bg-[#081628]/85 px-3 py-1.5 text-xs font-medium text-emerald-300 shadow-[0_0_16px_-6px_rgba(52,211,153,0.5)] transition-colors hover:border-emerald-400/60 whitespace-nowrap"
               >
                 <BrainCircuit className="h-4 w-4 text-emerald-400" />
@@ -734,7 +925,12 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => void handleManualScreenScan('Barra Superior')}
+                onClick={() =>
+                  requireAuthForFeature(
+                    () => void handleManualScreenScan('Barra Superior'),
+                    'Análisis Inteligente de Pantalla',
+                  )
+                }
                 disabled={isScanning}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-[0_0_18px_-4px_rgba(34,211,238,0.65)] transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
               >
@@ -747,19 +943,24 @@ export default function App() {
           {/* Mobile/Tablet Navigation Grid (< lg) */}
           <nav
             aria-label="Navegación móvil"
-            className="grid grid-cols-4 gap-1 border-t border-sky-400/15 px-3 py-2 text-[11px] font-medium lg:hidden"
+            className="grid grid-cols-3 gap-1 border-t border-sky-400/15 px-2.5 py-2 text-[11px] sm:text-xs font-medium lg:hidden"
           >
             {NAV_ITEMS.map(({ id, label }) => {
               const active = activeTab === id;
+              const isForgeItem = id === 'forgestudio';
               return (
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setActiveTab(id)}
-                  className={`rounded-lg px-2 py-1.5 text-center transition-colors whitespace-nowrap truncate ${
-                    active
-                      ? 'border border-sky-400/45 bg-sky-500/25 text-white'
-                      : 'border border-transparent text-slate-300'
+                  onClick={() => navigateToTab(id)}
+                  className={`rounded-lg px-1 py-1.5 text-center transition-colors whitespace-nowrap truncate ${
+                    isForgeItem
+                      ? active
+                        ? 'border border-violet-400/55 bg-violet-600/30 text-slate-100'
+                        : 'border border-transparent text-slate-300 hover:text-violet-200'
+                      : active
+                        ? 'border border-sky-400/45 bg-sky-500/25 text-white'
+                        : 'border border-transparent text-slate-300'
                   }`}
                 >
                   {label}
@@ -769,7 +970,7 @@ export default function App() {
           </nav>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-4 lg:px-8 lg:py-4">
+        <main className="mx-auto w-full max-w-[1320px] flex-1 px-5 py-4 lg:px-8 lg:py-4">
           {errorBanner && (
             <div
               role="alert"
@@ -805,12 +1006,22 @@ export default function App() {
               history={history}
               enabledApps={enabledApps}
               allowlist={allowlist}
-              onQuickScreenScan={() => void handleManualScreenScan('Análisis Rápido')}
-              onUploadClick={() => fileInputRef.current?.click()}
+              onQuickScreenScan={() =>
+                requireAuthForFeature(
+                  () => void handleManualScreenScan('Análisis Rápido'),
+                  'Análisis Rápido IA',
+                )
+              }
+              onUploadClick={() =>
+                requireAuthForFeature(
+                  () => fileInputRef.current?.click(),
+                  'Análisis Visual de Capturas',
+                )
+              }
               onTestPhishing={() => void handleTestSimulation('phishing')}
-              onToggleAutoShield={() => void handleToggleAutoShield()}
+              onToggleAutoShield={handleToggleAutoShield}
               onOpenAnalyzerTab={() => setActiveTab('analysis')}
-              onOpenAssistantTab={() => setActiveTab('assistant')}
+              onOpenAssistantTab={() => navigateToTab('assistant')}
               onOpenHistoryTab={() => setActiveTab('history')}
               onSelectHistoryItem={setActiveAlert}
             />
@@ -839,7 +1050,12 @@ export default function App() {
                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => void handleManualScreenScan('Centro de Análisis')}
+                    onClick={() =>
+                      requireAuthForFeature(
+                        () => void handleManualScreenScan('Centro de Análisis'),
+                        'Análisis Inteligente de Pantalla',
+                      )
+                    }
                     disabled={isScanning}
                     className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 shadow-[0_0_20px_-4px_rgba(34,211,238,0.6)] transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
@@ -851,7 +1067,12 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() =>
+                      requireAuthForFeature(
+                        () => fileInputRef.current?.click(),
+                        'Análisis Visual de Capturas',
+                      )
+                    }
                     disabled={isScanning}
                     className="inline-flex items-center gap-2 rounded-xl border border-sky-400/25 bg-[#0E1B33]/80 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-200 transition-colors hover:border-sky-400/50 hover:bg-[#132544] disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
@@ -889,6 +1110,7 @@ export default function App() {
                   recordAnalysisEntry(analysis, sourceLabel, undefined, false, true)
                 }
                 onError={setErrorBanner}
+                onRequireAuth={requireAuthForFeature}
               />
             </div>
           )}
@@ -908,7 +1130,7 @@ export default function App() {
               mode="protection"
               isElectron={isElectron}
               autoShield={autoShield}
-              onToggleAutoShield={() => void handleToggleAutoShield()}
+              onToggleAutoShield={handleToggleAutoShield}
               enabledApps={enabledApps}
               onToggleApp={handleToggleApp}
               onResetApps={() => setEnabledApps([...MONITORED_APPS])}
@@ -945,6 +1167,26 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'profile' && (
+            <ProfilePanel
+              firebaseUser={firebaseUser}
+              isAuthenticated={isAuthenticated}
+              totalScans={counts.TOTAL}
+              blockedThreats={counts.PELIGRO}
+              autoShield={autoShield}
+              onContinueWithMicrosoft={signInWithFirebaseMicrosoft}
+              onOpenSignIn={() =>
+                setAuthModal({
+                  open: true,
+                  initialView: 'login',
+                  featureLabel: 'Tu cuenta ShieldGuard AI',
+                })
+              }
+              onSignOut={handleSignOut}
+              onProfileUpdated={(newName) => setProfileDisplayNameOverride(newName)}
+            />
+          )}
+
           {activeTab === 'settings' && (
             <SettingsPanel
               mode="settings"
@@ -963,16 +1205,42 @@ export default function App() {
               onSaveElectronConfig={handleSaveElectronConfig}
               electronConfigStatus={electronConfigStatus}
               onOpenExternalUrl={handleOpenLink}
+              userEmail={firebaseUser?.email ?? null}
+              isAuthenticated={isAuthenticated}
+              emailVerified={Boolean(firebaseUser?.emailVerified)}
+              onOpenSignIn={() =>
+                setAuthModal({
+                  open: true,
+                  initialView: 'login',
+                  featureLabel: 'Tu cuenta ShieldGuard AI',
+                })
+              }
+              onSignOut={() => void handleSignOut()}
+              onResendVerification={async () => {
+                await resendFirebaseVerificationEmail();
+              }}
             />
+          )}
+
+          {activeTab === 'forgestudio' && (
+            <ForgeStudioPanel onOpenExternalUrl={handleOpenLink} />
           )}
         </main>
 
         <footer className="border-t border-sky-400/10 py-4 text-center text-xs text-slate-400/80">
-          <span>© 2026 Forge Studio · ShieldGuard AI · Protección Antiphishing para Windows</span>
+          <span>© 2026 Forge Estudio · ShieldGuard AI · Protección Antiphishing para Windows</span>
         </footer>
       </div>
 
       <RiskAlertModal result={activeAlert} onClose={() => setActiveAlert(null)} />
+      <AuthRequiredModal
+        open={authModal.open}
+        initialView={authModal.initialView}
+        featureLabel={authModal.featureLabel}
+        auth={authHandlers}
+        onClose={handleCloseAuthModal}
+        onAuthSuccess={handleAuthSuccess}
+      />
     </div>
   );
 }

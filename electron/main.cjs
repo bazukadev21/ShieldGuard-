@@ -12,14 +12,34 @@ const {
   Tray,
 } = require('electron');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 const APP_ID = 'com.forgestudio.shieldguardai';
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const ELECTRON_LOOPBACK_PORT = 38471;
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
 
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let localStaticServer = null;
+let localAppOrigin = '';
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -75,12 +95,103 @@ function syncWindowsAutoLaunch(enabled) {
   }
 }
 
+function isSafeExternalHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 2048) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedRendererOrigin(url) {
+  if (typeof url !== 'string' || !url) return false;
+  const devUrl = process.env.ELECTRON_DEV_URL;
+  if (devUrl && url.startsWith(devUrl)) return true;
+  if (localAppOrigin && url.startsWith(localAppOrigin)) return true;
+  return url.startsWith('file://');
+}
+
+function startPackagedRendererServer(distDir) {
+  return new Promise((resolve, reject) => {
+    if (localStaticServer && localAppOrigin) {
+      resolve(localAppOrigin);
+      return;
+    }
+
+    const resolvedDist = path.resolve(distDir);
+    const server = http.createServer((req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+
+      const rawPath = (req.url || '/').split('?')[0];
+      let decodedPath = '/';
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        res.writeHead(400);
+        res.end();
+        return;
+      }
+
+      const relativePath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+      let candidate = path.resolve(resolvedDist, relativePath);
+      if (!candidate.startsWith(resolvedDist + path.sep) && candidate !== resolvedDist) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+
+      if (!fs.existsSync(candidate) || fs.statSync(candidate).isDirectory()) {
+        candidate = path.join(resolvedDist, 'index.html');
+      }
+
+      const ext = path.extname(candidate).toLowerCase();
+      res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      fs.createReadStream(candidate)
+        .on('error', () => {
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        })
+        .pipe(res);
+    });
+
+    const listenOnPort = (port) => {
+      server.once('error', (err) => {
+        if (err && err.code === 'EADDRINUSE' && port !== 0) {
+          listenOnPort(0);
+        } else {
+          reject(err);
+        }
+      });
+      server.listen(port, '127.0.0.1', () => {
+        const addr = server.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : ELECTRON_LOOPBACK_PORT;
+        localStaticServer = server;
+        localAppOrigin = `http://localhost:${boundPort}`;
+        resolve(localAppOrigin);
+      });
+    };
+
+    listenOnPort(ELECTRON_LOOPBACK_PORT);
+  });
+}
+
 function writeConfig(nextConfig) {
   const filePath = getConfigPath();
   const current = readConfig();
   const merged = {
     apiKey:
-      typeof nextConfig?.apiKey === 'string' ? nextConfig.apiKey.trim() : current.apiKey,
+      typeof nextConfig?.apiKey === 'string'
+        ? nextConfig.apiKey.trim().slice(0, 512)
+        : current.apiKey,
     autoShield:
       typeof nextConfig?.autoShield === 'boolean'
         ? nextConfig.autoShield
@@ -90,7 +201,10 @@ function writeConfig(nextConfig) {
         ? nextConfig.autoLaunch
         : current.autoLaunch,
   };
-  fs.writeFileSync(filePath, JSON.stringify(merged, null, 2), 'utf-8');
+  fs.writeFileSync(filePath, JSON.stringify(merged, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
   if (typeof nextConfig?.autoLaunch === 'boolean') {
     syncWindowsAutoLaunch(merged.autoLaunch);
   }
@@ -147,7 +261,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -155,21 +269,50 @@ function createWindow() {
     mainWindow.setIcon(windowIcon);
   }
 
-  // Open external links safely in default Windows browser rather than spawning child windows
+  // Open external links safely in default Windows browser, while allowing Firebase + Microsoft OAuth popups
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase();
+      const isAuthPopup =
+        parsed.protocol === 'https:' &&
+        (host === 'resonant-nebula-tpz3c.firebaseapp.com' ||
+          host === 'login.microsoftonline.com' ||
+          host.endsWith('.microsoftonline.com') ||
+          host === 'login.live.com' ||
+          host === 'account.live.com' ||
+          host === 'login.microsoft.com' ||
+          host.endsWith('.msauth.net') ||
+          host === 'github.com');
+      if (isAuthPopup) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 540,
+            height: 680,
+            title: 'Iniciar sesión — ShieldGuard AI',
+            autoHideMenuBar: true,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
+    } catch {
+      // Fall through to safe deny
+    }
+    if (isSafeExternalHttpUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
   });
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const devUrl = process.env.ELECTRON_DEV_URL;
-    const isAllowedDev = devUrl && url.startsWith(devUrl);
-    const isLocalFile = url.startsWith('file://');
-    if (!isAllowedDev && !isLocalFile) {
+    if (!isTrustedRendererOrigin(url)) {
       event.preventDefault();
-      if (url.startsWith('https://') || url.startsWith('http://')) {
+      if (isSafeExternalHttpUrl(url)) {
         void shell.openExternal(url);
       }
     }
@@ -177,7 +320,11 @@ function createWindow() {
 
   // Enable native Windows screen capture permissions via desktopCapturer / getDisplayMedia
   session.defaultSession.setDisplayMediaRequestHandler(
-    (_request, callback) => {
+    (request, callback) => {
+      if (!isTrustedRendererOrigin(request.frame?.url || '')) {
+        callback({});
+        return;
+      }
       desktopCapturer
         .getSources({ types: ['screen', 'window'] })
         .then((sources) => {
@@ -192,11 +339,18 @@ function createWindow() {
     { useSystemPicker: false }
   );
 
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+    const url = webContents ? webContents.getURL() : '';
+    if (!isTrustedRendererOrigin(url)) return false;
     return permission === 'display-capture' || permission === 'media';
   });
 
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const url = webContents ? webContents.getURL() : '';
+    if (!isTrustedRendererOrigin(url)) {
+      callback(false);
+      return;
+    }
     callback(permission === 'display-capture' || permission === 'media');
   });
 
@@ -211,7 +365,18 @@ function createWindow() {
   if (devUrl) {
     mainWindow.loadURL(devUrl);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    const distDir = path.join(__dirname, '..', 'dist');
+    startPackagedRendererServer(distDir)
+      .then((origin) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadURL(origin);
+        }
+      })
+      .catch(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadFile(path.join(distDir, 'index.html'));
+        }
+      });
   }
 }
 
@@ -309,11 +474,14 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('shieldguard:save-config', (_event, nextConfig) => {
+    if (!nextConfig || typeof nextConfig !== 'object' || Array.isArray(nextConfig)) {
+      throw new Error('INVALID_CONFIG_PAYLOAD');
+    }
     return writeConfig(nextConfig);
   });
 
   ipcMain.handle('shieldguard:open-external', async (_event, url) => {
-    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+    if (isSafeExternalHttpUrl(url)) {
       await shell.openExternal(url);
       return true;
     }
@@ -366,15 +534,21 @@ function registerIpcHandlers() {
     if (!apiKey) {
       throw new Error('API_KEY_MISSING');
     }
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('INVALID_IMAGE_PAYLOAD');
+    }
+
+    const rawBase64 = typeof payload.imageBase64 === 'string' ? payload.imageBase64 : '';
+    const cleanBase64 = rawBase64.replace(/^data:image\/\w+;base64,/, '');
+    if (!cleanBase64 || cleanBase64.length > 14_000_000) {
+      throw new Error('INVALID_IMAGE_PAYLOAD');
+    }
+    const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const mimeType = allowedMimes.has(payload.mimeType) ? payload.mimeType : 'image/jpeg';
 
     try {
       const { GoogleGenAI, Type } = await import('@google/genai');
       const ai = new GoogleGenAI({ apiKey });
-
-      const cleanBase64 = String(payload?.imageBase64 || '').replace(
-        /^data:image\/\w+;base64,/,
-        ''
-      );
 
       const systemInstruction =
         'Eres ShieldGuard AI, analista experto en ciberseguridad para Windows 10/11. Analiza la pantalla en busca de phishing, URLs falsas, suplantación de identidad o ingeniería social. Responde en español claro.';
@@ -385,12 +559,12 @@ function registerIpcHandlers() {
           parts: [
             {
               inlineData: {
-                mimeType: payload?.mimeType || 'image/jpeg',
+                mimeType,
                 data: cleanBase64,
               },
             },
             {
-              text: `Analiza esta captura (${payload?.contextNote || 'Escritorio Windows'}) buscando estafas o phishing.`,
+              text: `Analiza esta captura (${String(payload?.contextNote || 'Escritorio Windows').slice(0, 120)}) buscando estafas o phishing.`,
             },
           ],
         },
@@ -519,6 +693,14 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (tray && !tray.isDestroyed()) {
     tray.destroy();
+  }
+  if (localStaticServer) {
+    try {
+      localStaticServer.close();
+    } catch {
+      // Ignore close error
+    }
+    localStaticServer = null;
   }
 });
 
