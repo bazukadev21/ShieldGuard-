@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
-  "requestFramePermissions": [],
+  "name": "ShieldGuard AI",
+  "description": "Escudo Anti-Estafas y Phishing en Tiempo Real para PC con captura nativa de Windows y análisis Gemini.",
+  "requestFramePermissions": ["display-capture"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

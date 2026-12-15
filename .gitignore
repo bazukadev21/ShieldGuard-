@@ -1,8 +1,12 @@
 node_modules/
-build/
 dist/
+dist-electron/
+release/
 coverage/
+.playwright-cli/
 .DS_Store
+Thumbs.db
 *.log
+server.js
 .env*
 !.env.example
