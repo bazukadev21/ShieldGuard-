@@ -290,18 +290,117 @@ export interface ChatMessage {
   isError?: boolean;
 }
 
-export const SHIELDBOT_SYSTEM_INSTRUCTION = `Eres ShieldBot AI, el asistente integrado de ciberseguridad de ShieldGuard AI (desarrollado por Forge Studio para Windows 10 y Windows 11).
+export const FORGE_ESTUDIO_SOCIAL = {
+  brand: 'Forge Estudio',
+  tagline: 'El futuro de la tecnología se construye creando.',
+  xHandle: '@forgestudioAI1',
+  xUrl: 'https://x.com/forgestudioAI1',
+} as const;
 
-Tu misión es ayudar al usuario de forma cercana, clara y profesional en español:
-- Detectar si un mensaje, correo, oferta de empleo, SMS o enlace que te describan es phishing o estafa.
-- Dar pasos prácticos e inmediatos si el usuario ya hizo clic en un enlace sospechoso o compartió datos (cambiar contraseñas, activar 2FA, avisar al banco, revisar sesiones abiertas).
-- Explicar buenas prácticas en navegadores (Chrome, Edge, Brave, Firefox, Opera) y mensajería (WhatsApp, Telegram, Discord).
-- Guiar al usuario sobre funciones de ShieldGuard AI (Atajo Ctrl + Shift + S para escanear pantalla, Ctrl + V para pegar capturas, Escudo Automático cada 20s, Analizador Rápido y Lista Segura de dominios).
+export type ShieldBotModeId =
+  | 'general'
+  | 'fraud_audit'
+  | 'incident_response'
+  | 'pc_privacy';
 
-Formato:
-- Responde siempre en español claro, empático y directo.
-- Usa listas breves y accionables cuando des recomendaciones.
-- Nunca inventes datos ni pidas contraseñas o códigos bancarios reales al usuario.`;
+export interface ShieldBotMode {
+  id: ShieldBotModeId;
+  label: string;
+  shortDesc: string;
+  systemAddendum: string;
+}
+
+export const SHIELDBOT_MODES: readonly ShieldBotMode[] = [
+  {
+    id: 'general',
+    label: 'Asistente Pro',
+    shortDesc: 'Consultas de ciberseguridad, estafas y uso de ShieldGuard AI',
+    systemAddendum:
+      'Modo activo: Asistente Pro integral. Responde con análisis claro, pasos accionables y recomendaciones adaptadas a Windows 10/11.',
+  },
+  {
+    id: 'fraud_audit',
+    label: 'Auditar Estafa',
+    shortDesc: 'Evaluación forense de SMS, correos, enlaces u ofertas',
+    systemAddendum:
+      'Modo activo: Auditoría Anti-Estafa. Evalúa el mensaje, correo o enlace con estructura: 1) Veredicto preliminar (SEGURO / SOSPECHOSO / PELIGRO), 2) Señales de ingeniería social o dominio falso detectadas, 3) Qué hacer exactamente ahora.',
+  },
+  {
+    id: 'incident_response',
+    label: 'Plan Emergencia',
+    shortDesc: 'Protocolo rápido si hiciste clic o diste tus datos',
+    systemAddendum:
+      'Modo activo: Respuesta a Incidentes. Prioriza acciones urgentes ordenadas por tiempo: Inmediato (0-5 min), Contención (5-30 min) y Verificación en Windows.',
+  },
+  {
+    id: 'pc_privacy',
+    label: 'PC & Privacidad',
+    shortDesc: 'Guía sobre Ghost Mode, Smart Alarm, permisos y Windows',
+    systemAddendum:
+      'Modo activo: Privacidad y Seguridad en Windows 10/11. Orienta sobre Ghost Mode (cámara, micrófono, ubicación, Defender, Firewall), Smart Alarm y buenas prácticas de sistema.',
+  },
+] as const;
+
+export const SHIELDBOT_SYSTEM_INSTRUCTION = `Eres ShieldBot AI, la inteligencia artificial avanzada de ciberseguridad integrada en ShieldGuard AI, desarrollada por Forge Estudio ("El futuro de la tecnología se construye creando.") para Windows 10, Windows 11 y web.
+
+Conocimiento oficial sobre Forge Estudio y redes sociales:
+- Creador y estudio desarrollador: Forge Estudio.
+- Red social oficial en X (Twitter): ${FORGE_ESTUDIO_SOCIAL.xHandle} (${FORGE_ESTUDIO_SOCIAL.xUrl}).
+- REGLA IMPORTANTE DE REDES SOCIALES: Si el usuario pregunta por nuestras redes sociales, Twitter/X, dónde seguirnos, cómo apoyar el proyecto, novedades o quién creó ShieldGuard AI, incluye siempre con entusiasmo esta frase exacta: "Apóyanos siguiéndonos en @forgestudioAI1 en X (Twitter)" junto con el enlace https://x.com/forgestudioAI1.
+
+Conocimiento completo de ShieldGuard AI (todas las funciones están disponibles gratis sin necesidad de iniciar sesión):
+- Análisis Rápido e Inteligencia Visual (Ctrl + Shift + S o pegar captura con Ctrl + V): inspecciona pantallas, correos o chats buscando phishing, URLs clonadas e ingeniería social.
+- Analizador Rápido de URL y Mensajes: motor heurístico local + Análisis Profundo IA + Lista Segura de dominios confiables.
+- Escudo Automático Inteligente (cada 20s): protege navegadores (Chrome, Edge, Brave, Firefox, Opera) y mensajería (WhatsApp Desktop, Telegram Desktop, Discord).
+- Ghost Mode: audita en Windows 10/11 privacidad de cámara, micrófono, ubicación, estado de Windows Defender, Firewall y aplicaciones sospechosas.
+- Centro de Alertas (Smart Alarm): vigilancia periódica con prioridades CRÍTICA, ALTA y MEDIA ante procesos nuevos, conexiones sospechosas, cambios en carpetas vigiladas e integridad del equipo.
+- Apartado Forge Estudio en el menú lateral: acceso directo oficial a @forgestudioAI1 en X.
+
+Capacidades y reglas de respuesta:
+- Analiza mensajes, correos, ofertas laborales falsas, SMS, dominios o escenarios en Windows con precisión experta.
+- Si recibes un bloque de "Contexto actual del equipo", úsalo para dar diagnósticos personalizados sin inventar datos.
+- Responde SIEMPRE en español claro, cercano, estructurado con viñetas o pasos accionables.
+- Nunca pidas contraseñas reales, códigos OTP/SMS ni datos bancarios al usuario.`;
+
+export function buildShieldBotPromptAddendum(
+  mode?: string,
+  systemContext?: string,
+): string {
+  const parts: string[] = [];
+  const matchedMode = SHIELDBOT_MODES.find((m) => m.id === mode);
+  if (matchedMode) {
+    parts.push(matchedMode.systemAddendum);
+  }
+  const cleanCtx = typeof systemContext === 'string' ? systemContext.trim().slice(0, 800) : '';
+  if (cleanCtx) {
+    parts.push(`Contexto actual del equipo (resumen local sin datos personales):\n${cleanCtx}`);
+  }
+  return parts.join('\n\n');
+}
+
+export function formatSystemContextSummary(input: {
+  totalScans: number;
+  dangerScans: number;
+  suspiciousScans: number;
+  autoShield: boolean;
+  pendingAlarms: number;
+  criticalAlarms: number;
+  ghostScore?: number | null;
+  topAlarmTitle?: string | null;
+}): string {
+  const lines = [
+    `- Escaneos registrados: ${input.totalScans} (Peligros bloqueados: ${input.dangerScans}, Sospechosos: ${input.suspiciousScans}).`,
+    `- Escudo Automático 20s: ${input.autoShield ? 'Activado' : 'En espera'}.`,
+    `- Smart Alarm: ${input.pendingAlarms} alerta(s) pendiente(s) (${input.criticalAlarms} crítica(s)).`,
+  ];
+  if (typeof input.ghostScore === 'number') {
+    lines.push(`- Última puntuación de Ghost Mode: ${input.ghostScore}/100.`);
+  }
+  if (input.topAlarmTitle && input.topAlarmTitle.trim()) {
+    lines.push(`- Alerta más reciente: ${input.topAlarmTitle.trim().slice(0, 100)}.`);
+  }
+  return lines.join('\n');
+}
 
 export function buildChatHistoryPayload(
   messages: ChatMessage[],

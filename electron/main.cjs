@@ -2,10 +2,12 @@ const {
   app,
   BrowserWindow,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   screen,
   session,
   shell,
@@ -14,6 +16,11 @@ const {
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const {
+  getAllowlistedWindowsSettingsUri,
+  runGhostPrivacyAudit,
+  runSmartAlarmSweep,
+} = require('./windowsMonitor.cjs');
 
 const APP_ID = 'com.forgestudio.shieldguardai';
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
@@ -486,6 +493,165 @@ function registerIpcHandlers() {
       return true;
     }
     return false;
+  });
+
+  ipcMain.handle('shieldguard:auth-status', async () => {
+    try {
+      const cfgPath = path.join(__dirname, '..', 'firebase-applet-config.json');
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+      const apiKey = typeof cfg?.apiKey === 'string' ? cfg.apiKey : '';
+      const authDomain = typeof cfg?.authDomain === 'string' ? cfg.authDomain : 'localhost';
+      const checkedAt = new Date().toISOString();
+      if (!apiKey) {
+        return {
+          checkedAt,
+          authorizedDomains: [],
+          emailEnabled: false,
+          microsoftEnabled: false,
+          githubEnabled: false,
+        };
+      }
+      const continueUri = `https://${authDomain}/__/auth/handler`;
+      const [projRes, emailRes, msRes, ghRes] = await Promise.all([
+        fetch(`https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(apiKey)}`).catch(() => null),
+        fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: 'probe@shieldguard.invalid',
+              password: 'probe-invalid-password-123',
+              returnSecureToken: false,
+            }),
+          },
+        ).catch(() => null),
+        fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier: 'probe@shieldguard.invalid',
+              providerId: 'microsoft.com',
+              continueUri,
+            }),
+          },
+        ).catch(() => null),
+        fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier: 'probe@shieldguard.invalid',
+              providerId: 'github.com',
+              continueUri,
+            }),
+          },
+        ).catch(() => null),
+      ]);
+
+      let authorizedDomains = [];
+      if (projRes && projRes.ok) {
+        const projJson = await projRes.json().catch(() => ({}));
+        if (Array.isArray(projJson?.authorizedDomains)) {
+          authorizedDomains = projJson.authorizedDomains.filter((d) => typeof d === 'string');
+        }
+      }
+      let emailEnabled = false;
+      if (emailRes) {
+        const emailJson = await emailRes.json().catch(() => ({}));
+        const msg = String(emailJson?.error?.message || '').toUpperCase();
+        emailEnabled =
+          emailRes.ok ||
+          msg.includes('INVALID_LOGIN_CREDENTIALS') ||
+          msg.includes('EMAIL_NOT_FOUND') ||
+          msg.includes('INVALID_PASSWORD') ||
+          msg.includes('USER_DISABLED');
+      }
+      return {
+        checkedAt,
+        authorizedDomains,
+        emailEnabled,
+        microsoftEnabled: Boolean(msRes && msRes.ok),
+        githubEnabled: Boolean(ghRes && ghRes.ok),
+      };
+    } catch {
+      return {
+        checkedAt: new Date().toISOString(),
+        authorizedDomains: [],
+        emailEnabled: false,
+        microsoftEnabled: false,
+        githubEnabled: false,
+      };
+    }
+  });
+
+  ipcMain.handle('shieldguard:ghost-audit', async () => {
+    return runGhostPrivacyAudit();
+  });
+
+  ipcMain.handle('shieldguard:smart-alarm-scan', async (_event, payload) => {
+    const prevState =
+      payload && typeof payload === 'object' && payload.prevState && typeof payload.prevState === 'object'
+        ? payload.prevState
+        : {};
+    const options =
+      payload && typeof payload === 'object' && payload.options && typeof payload.options === 'object'
+        ? payload.options
+        : {};
+    return runSmartAlarmSweep(prevState, options);
+  });
+
+  ipcMain.handle('shieldguard:select-watch-folder', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Seleccionar carpeta para vigilancia periódica — ShieldGuard AI',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !Array.isArray(res.filePaths) || res.filePaths.length === 0) {
+      return null;
+    }
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle('shieldguard:notify-alarm', (_event, payload) => {
+    if (!Notification.isSupported()) return false;
+    if (!payload || typeof payload !== 'object') return false;
+    const title = String(payload.title || 'ShieldGuard Smart Alarm').slice(0, 120);
+    const body = String(payload.body || 'Se detectó un evento que requiere tu atención.').slice(0, 260);
+    const icon = loadNativeIcon(true);
+    try {
+      const notif = new Notification({
+        title,
+        body,
+        icon,
+        urgency: payload.priority === 'CRÍTICA' ? 'critical' : 'normal',
+      });
+      notif.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (!mainWindow.isVisible()) mainWindow.show();
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+        }
+      });
+      notif.show();
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('shieldguard:open-windows-settings', async (_event, target) => {
+    const uri = getAllowlistedWindowsSettingsUri(target);
+    if (!uri) return false;
+    try {
+      await shell.openExternal(uri);
+      return true;
+    } catch {
+      return false;
+    }
   });
 
   ipcMain.on('shieldguard:focus-alert', () => {

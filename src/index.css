@@ -9,11 +9,51 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 
   body {
     background-color: #090d16;
     color: #f1f5f9;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    cursor: default;
+  }
+
+  *:not(input):not(textarea):not([contenteditable="true"]) {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  *::selection {
+    background: transparent;
+    color: inherit;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+
+  input::selection,
+  textarea::selection,
+  [contenteditable="true"]::selection {
+    background: rgba(139, 92, 246, 0.35);
+    color: #f8fafc;
+  }
+
+  button:not(:disabled),
+  a[href],
+  [role="button"],
+  [role="switch"] {
+    cursor: pointer;
   }
 }
 
@@ -36,4 +76,19 @@
     transform: translateY(0) scale(1);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 

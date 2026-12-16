@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import robotHoloImg from '../assets/images/robot_holo_panel_1797368870294.jpg';
+import {
+  AUTH_COMING_SOON_MESSAGE,
+  AUTH_COMING_SOON_TITLE,
+  type FirebaseProviderAvailability,
+} from '../utils/authValidation';
 import { usePrefersReducedMotion } from '../utils/usePrefersReducedMotion';
 import { ShieldBotAvatar } from './ShieldBotAvatar';
 
@@ -26,6 +31,7 @@ export interface AuthActionResult {
 
 export interface AuthHandlers {
   isConfigured: boolean;
+  availability?: FirebaseProviderAvailability;
   userEmail?: string | null;
   emailVerified?: boolean;
   signInWithEmail: (email: string, password: string) => Promise<AuthActionResult>;
@@ -110,12 +116,22 @@ export function AuthRequiredModal({
 
   if (!open) return null;
 
+  const emailProviderAvailable = Boolean(auth.availability?.providers.email);
+  const microsoftProviderAvailable = Boolean(auth.availability?.providers.microsoft);
+  const githubProviderAvailable = Boolean(auth.availability?.providers.github);
+  const isAuthComingSoon =
+    !emailProviderAvailable && !microsoftProviderAvailable && !githubProviderAvailable;
+
   const validateEmailField = (raw: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.trim());
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    if (!emailProviderAvailable) {
+      setInfoMsg(AUTH_COMING_SOON_MESSAGE);
+      return;
+    }
 
     const trimmedEmail = email.trim();
     if (!validateEmailField(trimmedEmail)) {
@@ -184,6 +200,13 @@ export function AuthRequiredModal({
   const handleProviderSignIn = async (provider: 'microsoft' | 'github') => {
     setErrorMsg(null);
     setInfoMsg(null);
+    if (
+      (provider === 'microsoft' && !microsoftProviderAvailable) ||
+      (provider === 'github' && !githubProviderAvailable)
+    ) {
+      setInfoMsg(auth.availability?.reason || AUTH_COMING_SOON_MESSAGE);
+      return;
+    }
     setIsLoading(true);
     setLoadingProvider(provider);
     try {
@@ -312,16 +335,32 @@ export function AuthRequiredModal({
                     Para utilizar las funciones avanzadas de inteligencia artificial, necesitas iniciar sesión o crear una cuenta gratuita.
                   </p>
 
+                  {isAuthComingSoon && (
+                    <div
+                      data-testid="auth-coming-soon-banner"
+                      role="status"
+                      className="mt-4 rounded-xl border border-violet-400/45 bg-gradient-to-r from-violet-950/55 via-[#120A2E]/90 to-[#0B122A]/90 px-4 py-3 text-xs leading-relaxed text-slate-200 shadow-[0_0_24px_-10px_rgba(168,85,247,0.65)]"
+                    >
+                      <p className="font-bold tracking-wider text-violet-200">
+                        {AUTH_COMING_SOON_TITLE}
+                      </p>
+                      <p className="mt-1 text-slate-300">
+                        {AUTH_COMING_SOON_MESSAGE}
+                      </p>
+                    </div>
+                  )}
+
                   {/* Primary & Secondary Gate Actions */}
-                  <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <button
                       type="button"
+                      disabled={!emailProviderAvailable}
                       onClick={() => {
                         setErrorMsg(null);
                         setInfoMsg(null);
                         setView('login');
                       }}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-500 px-4 py-3 text-xs sm:text-sm font-bold tracking-wide text-white shadow-[0_0_26px_-4px_rgba(168,85,247,0.8)] transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-500 px-4 py-3 text-xs sm:text-sm font-bold tracking-wide text-white shadow-[0_0_26px_-4px_rgba(168,85,247,0.8)] transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                     >
                       <KeyRound className="h-4 w-4 shrink-0" />
                       <span>INICIAR SESIÓN</span>
@@ -329,34 +368,37 @@ export function AuthRequiredModal({
 
                     <button
                       type="button"
+                      disabled={!emailProviderAvailable}
                       onClick={() => {
                         setErrorMsg(null);
                         setInfoMsg(null);
                         setView('signup');
                       }}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-[#0B1229] px-4 py-3 text-xs sm:text-sm font-bold tracking-wide text-slate-100 transition-colors hover:border-cyan-300 hover:bg-[#101C3D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-[#0B1229] px-4 py-3 text-xs sm:text-sm font-bold tracking-wide text-slate-100 transition-colors hover:border-cyan-300 hover:bg-[#101C3D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                     >
                       <UserPlus className="h-4 w-4 shrink-0 text-cyan-300" />
                       <span>CREAR CUENTA GRATIS</span>
                     </button>
                   </div>
 
-                  {/* Direct Providers (Microsoft OAuth destacado + GitHub + Correo) */}
+                  {/* Direct Providers (Microsoft OAuth + GitHub + Correo) */}
                   <div className="mt-5 border-t border-violet-400/20 pt-4">
                     <p className="text-xs font-medium text-slate-400">
                       Acceso directo con cuenta Microsoft o proveedor seguro:
                     </p>
                     <button
                       type="button"
-                      disabled={isLoading}
+                      disabled={isLoading || !microsoftProviderAvailable}
                       onClick={() => void handleProviderSignIn('microsoft')}
-                      className="mt-2.5 flex w-full items-center justify-center gap-2.5 rounded-xl border border-cyan-400/45 bg-gradient-to-r from-[#0C1631] via-[#101C3D] to-[#131135] px-4 py-3 text-xs sm:text-sm font-bold tracking-wide text-white shadow-[0_0_24px_-8px_rgba(34,211,238,0.55)] transition-all hover:border-cyan-300 hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
+                      className="mt-2.5 flex w-full items-center justify-center gap-2.5 rounded-xl border border-cyan-400/45 bg-gradient-to-r from-[#0C1631] via-[#101C3D] to-[#131135] px-4 py-3 text-xs sm:text-sm font-bold tracking-wide text-white shadow-[0_0_24px_-8px_rgba(34,211,238,0.55)] transition-all hover:border-cyan-300 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                     >
                       <MicrosoftMark className="h-4 w-4 shrink-0" />
                       <span>
                         {loadingProvider === 'microsoft'
                           ? 'Conectando con Microsoft...'
-                          : 'CONTINUAR CON MICROSOFT'}
+                          : microsoftProviderAvailable
+                            ? 'CONTINUAR CON MICROSOFT'
+                            : 'CONTINUAR CON MICROSOFT (PRÓXIMAMENTE)'}
                       </span>
                     </button>
                     <p className="mt-1.5 text-center text-[11px] text-slate-400">
@@ -366,9 +408,9 @@ export function AuthRequiredModal({
                     <div className="mt-2.5 grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        disabled={isLoading}
+                        disabled={isLoading || !githubProviderAvailable}
                         onClick={() => void handleProviderSignIn('github')}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-[#0C091F] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:bg-[#130E2F] disabled:opacity-60 whitespace-nowrap"
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-[#0C091F] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:bg-[#130E2F] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                       >
                         <GithubMark className="h-4 w-4 shrink-0" />
                         <span>
@@ -378,13 +420,13 @@ export function AuthRequiredModal({
 
                       <button
                         type="button"
-                        disabled={isLoading}
+                        disabled={isLoading || !emailProviderAvailable}
                         onClick={() => {
                           setErrorMsg(null);
                           setInfoMsg(null);
                           setView('login');
                         }}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-[#0C091F] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:bg-[#130E2F] disabled:opacity-60 whitespace-nowrap"
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-[#0C091F] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:bg-[#130E2F] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                       >
                         <Mail className="h-4 w-4 shrink-0 text-violet-300" />
                         <span>Correo</span>
@@ -437,12 +479,27 @@ export function AuthRequiredModal({
                         : 'Iniciar sesión en ShieldGuard AI'}
                   </h2>
 
-                  {!auth.isConfigured && (
+                  {isAuthComingSoon && (
+                    <div
+                      data-testid="auth-coming-soon-banner"
+                      role="status"
+                      className="mt-3 rounded-xl border border-violet-400/45 bg-gradient-to-r from-violet-950/55 via-[#120A2E]/90 to-[#0B122A]/90 px-4 py-3 text-xs leading-relaxed text-slate-200 shadow-[0_0_24px_-10px_rgba(168,85,247,0.65)]"
+                    >
+                      <p className="font-bold tracking-wider text-violet-200">
+                        {AUTH_COMING_SOON_TITLE}
+                      </p>
+                      <p className="mt-1 text-slate-300">
+                        {AUTH_COMING_SOON_MESSAGE}
+                      </p>
+                    </div>
+                  )}
+
+                  {!isAuthComingSoon && auth.availability?.reason && (
                     <div
                       role="status"
                       className="mt-3 rounded-xl border border-amber-400/40 bg-amber-950/25 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200"
                     >
-                      Firebase Authentication aún está pendiente de configuración en este entorno. No se simularán accesos hasta completar la vinculación con Firebase.
+                      {auth.availability.reason}
                     </div>
                   )}
 
@@ -470,14 +527,15 @@ export function AuthRequiredModal({
                       </label>
                       <div className="relative mt-1">
                         <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        <input
+                          <input
                           id="auth-email"
                           type="email"
                           autoComplete="email"
+                          disabled={isLoading || !emailProviderAvailable}
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder="tu@correo.com"
-                          className="w-full rounded-xl border border-violet-400/30 bg-[#050310] py-2.5 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                          className="w-full rounded-xl border border-violet-400/30 bg-[#050310] py-2.5 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         />
                       </div>
                     </div>
@@ -493,10 +551,11 @@ export function AuthRequiredModal({
                             id="auth-password"
                             type="password"
                             autoComplete={view === 'signup' ? 'new-password' : 'current-password'}
+                            disabled={isLoading || !emailProviderAvailable}
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Mínimo 6 caracteres"
-                            className="w-full rounded-xl border border-violet-400/30 bg-[#050310] py-2.5 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                            className="w-full rounded-xl border border-violet-400/30 bg-[#050310] py-2.5 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                           />
                         </div>
                       </div>
@@ -513,10 +572,11 @@ export function AuthRequiredModal({
                             id="auth-confirm"
                             type="password"
                             autoComplete="new-password"
+                            disabled={isLoading || !emailProviderAvailable}
                             value={confirmPassword}
                             onChange={(e) => setConfirmPassword(e.target.value)}
                             placeholder="Repite tu contraseña"
-                            className="w-full rounded-xl border border-violet-400/30 bg-[#050310] py-2.5 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                            className="w-full rounded-xl border border-violet-400/30 bg-[#050310] py-2.5 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                           />
                         </div>
                       </div>
@@ -544,16 +604,18 @@ export function AuthRequiredModal({
 
                     <button
                       type="submit"
-                      disabled={isLoading}
-                      className="w-full rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-500 px-4 py-3 text-xs sm:text-sm font-bold text-white shadow-[0_0_24px_-4px_rgba(168,85,247,0.75)] transition-all hover:brightness-110 disabled:opacity-60"
+                      disabled={isLoading || !emailProviderAvailable}
+                      className="w-full rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-500 px-4 py-3 text-xs sm:text-sm font-bold text-white shadow-[0_0_24px_-4px_rgba(168,85,247,0.75)] transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {isLoading
                         ? 'Procesando...'
-                        : view === 'signup'
-                          ? 'CREAR CUENTA GRATIS'
-                          : view === 'reset'
-                            ? 'Enviar enlace de recuperación'
-                            : 'INICIAR SESIÓN'}
+                        : !emailProviderAvailable
+                          ? 'PRÓXIMAMENTE'
+                          : view === 'signup'
+                            ? 'CREAR CUENTA GRATIS'
+                            : view === 'reset'
+                              ? 'Enviar enlace de recuperación'
+                              : 'INICIAR SESIÓN'}
                     </button>
                   </form>
 
@@ -561,28 +623,32 @@ export function AuthRequiredModal({
                     <div className="mt-4 space-y-2 border-t border-violet-400/15 pt-4">
                       <button
                         type="button"
-                        disabled={isLoading}
+                        disabled={isLoading || !microsoftProviderAvailable}
                         onClick={() => void handleProviderSignIn('microsoft')}
-                        className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-cyan-400/45 bg-gradient-to-r from-[#0C1631] via-[#101C3D] to-[#131135] px-4 py-2.5 text-xs sm:text-sm font-bold tracking-wide text-white transition-all hover:border-cyan-300 hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
+                        className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-cyan-400/45 bg-gradient-to-r from-[#0C1631] via-[#101C3D] to-[#131135] px-4 py-2.5 text-xs sm:text-sm font-bold tracking-wide text-white transition-all hover:border-cyan-300 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                       >
                         <MicrosoftMark className="h-4 w-4 shrink-0" />
                         <span>
                           {loadingProvider === 'microsoft'
                             ? 'Conectando con Microsoft...'
-                            : 'CONTINUAR CON MICROSOFT'}
+                            : microsoftProviderAvailable
+                              ? 'CONTINUAR CON MICROSOFT'
+                              : 'CONTINUAR CON MICROSOFT (PRÓXIMAMENTE)'}
                         </span>
                       </button>
                       <button
                         type="button"
-                        disabled={isLoading}
+                        disabled={isLoading || !githubProviderAvailable}
                         onClick={() => void handleProviderSignIn('github')}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-[#0C091F] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:bg-[#130E2F] disabled:opacity-60"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-400/25 bg-[#0C091F] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/50 hover:bg-[#130E2F] disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <GithubMark className="h-3.5 w-3.5 shrink-0" />
                         <span>
                           {loadingProvider === 'github'
                             ? 'Conectando con GitHub...'
-                            : 'Continuar con GitHub'}
+                            : githubProviderAvailable
+                              ? 'Continuar con GitHub'
+                              : 'GitHub (Próximamente)'}
                         </span>
                       </button>
                     </div>
@@ -631,9 +697,9 @@ export function AuthRequiredModal({
                     <button
                       type="button"
                       onClick={onClose}
-                      className="text-slate-400 hover:text-slate-200"
+                      className="font-semibold text-slate-200 hover:text-white"
                     >
-                      Ahora no
+                      CONTINUAR SIN CUENTA
                     </button>
                   </div>
                 </>

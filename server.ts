@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  buildShieldBotPromptAddendum,
   createFeedbackEntry,
   normalizeSecurityAnalysis,
   SHIELDBOT_SYSTEM_INSTRUCTION,
@@ -18,11 +19,66 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_CHAT_MODEL = 'gemini-4-hydrogen';
+const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const feedbackStore: FeedbackItem[] = [];
 
-function getFriendlyApiError(err: unknown): { status: number; titulo: string; detalles: string[] } {
+function isTransientModelUnavailable(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  const lower = message.toLowerCase();
+  const statusCode =
+    typeof (err as { status?: number })?.status === 'number'
+      ? (err as { status: number }).status
+      : 0;
+  return (
+    statusCode === 503 ||
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  );
+}
+
+const PRIMARY_MODEL_TIMEOUT_MS = 8000;
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  primaryModel: string,
+  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+) {
+  try {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        ai.models.generateContent({
+          model: primaryModel,
+          ...request,
+        }),
+        new Promise<never>((_resolve, reject) => {
+          timeoutId = setTimeout(() => {
+            reject(new Error('503 PRIMARY_MODEL_TIMEOUT'));
+          }, PRIMARY_MODEL_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+    }
+  } catch (err) {
+    if (primaryModel !== GEMINI_FALLBACK_MODEL && isTransientModelUnavailable(err)) {
+      return await ai.models.generateContent({
+        model: GEMINI_FALLBACK_MODEL,
+        ...request,
+      });
+    }
+    throw err;
+  }
+}
+
+function getFriendlyApiError(
+  err: unknown,
+  context: 'image' | 'text' | 'chat' = 'image',
+): { status: number; titulo: string; detalles: string[] } {
   const message = err instanceof Error ? err.message : String(err);
   const lower = message.toLowerCase();
   const statusCode =
@@ -61,6 +117,18 @@ function getFriendlyApiError(err: unknown): { status: number; titulo: string; de
     };
   }
 
+  if (isTransientModelUnavailable(err)) {
+    return {
+      status: 503,
+      titulo: 'Servicio de IA con alta demanda temporal',
+      detalles: [
+        'Los servidores de Gemini están experimentando picos temporales de tráfico.',
+        'Intenta enviar nuevamente tu consulta en unos segundos.',
+        'El analizador local y las herramientas de seguridad siguen activos.',
+      ],
+    };
+  }
+
   if (
     lower.includes('fetch') ||
     lower.includes('network') ||
@@ -74,6 +142,30 @@ function getFriendlyApiError(err: unknown): { status: number; titulo: string; de
         'No se pudo establecer comunicación con los servidores de Google.',
         'Comprueba tu acceso a Internet o firewall de Windows.',
         'Vuelve a intentarlo cuando se restablezca la conexión.',
+      ],
+    };
+  }
+
+  if (context === 'chat') {
+    return {
+      status: 500,
+      titulo: 'ShieldBot AI no pudo responder ahora',
+      detalles: [
+        'Ocurrió una incidencia temporal al procesar tu consulta.',
+        'Intenta enviar tu mensaje nuevamente en unos segundos.',
+        'ShieldGuard AI continúa ejecutándose con normalidad.',
+      ],
+    };
+  }
+
+  if (context === 'text') {
+    return {
+      status: 500,
+      titulo: 'Error al analizar el texto o URL',
+      detalles: [
+        'Ocurrió una incidencia temporal al consultar el motor IA.',
+        'El motor heurístico local puede evaluar el contenido al instante.',
+        'ShieldGuard AI continúa ejecutándose con normalidad.',
       ],
     };
   }
@@ -108,8 +200,169 @@ async function createServer() {
     res.status(204).end();
   });
 
+const AUTH_PROBE_CACHE_TTL_MS = 45_000;
+let cachedAuthProbe: {
+  timestampMs: number;
+  payload: {
+    checkedAt: string;
+    authorizedDomains: string[];
+    emailEnabled: boolean;
+    microsoftEnabled: boolean;
+    githubEnabled: boolean;
+  };
+} | null = null;
+
+function readFirebaseConfigForProbe(): { apiKey?: string; authDomain?: string } {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf-8');
+    return JSON.parse(raw) as { apiKey?: string; authDomain?: string };
+  } catch {
+    return {};
+  }
+}
+
+async function probeFirebaseAuthProvidersOnServer() {
+  const now = Date.now();
+  if (cachedAuthProbe && now - cachedAuthProbe.timestampMs < AUTH_PROBE_CACHE_TTL_MS) {
+    return cachedAuthProbe.payload;
+  }
+
+  const cfg = readFirebaseConfigForProbe();
+  const apiKey = cfg.apiKey || '';
+  const authDomain = cfg.authDomain || 'localhost';
+  const checkedAt = new Date(now).toISOString();
+
+  if (!apiKey) {
+    return {
+      checkedAt,
+      authorizedDomains: [] as string[],
+      emailEnabled: false,
+      microsoftEnabled: false,
+      githubEnabled: false,
+    };
+  }
+
+  const continueUri = `https://${authDomain}/__/auth/handler`;
+  let authorizedDomains: string[] = [];
+  let emailEnabled = false;
+  let microsoftEnabled = false;
+  let githubEnabled = false;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const [projRes, emailRes, msRes, ghRes] = await Promise.all([
+      fetch(`https://identitytoolkit.googleapis.com/v1/projects?key=${encodeURIComponent(apiKey)}`, {
+        signal: controller.signal,
+      }).catch(() => null),
+      fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'probe@shieldguard.invalid',
+            password: 'probe-invalid-password-123',
+            returnSecureToken: false,
+          }),
+          signal: controller.signal,
+        },
+      ).catch(() => null),
+      fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            identifier: 'probe@shieldguard.invalid',
+            providerId: 'microsoft.com',
+            continueUri,
+          }),
+          signal: controller.signal,
+        },
+      ).catch(() => null),
+      fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            identifier: 'probe@shieldguard.invalid',
+            providerId: 'github.com',
+            continueUri,
+          }),
+          signal: controller.signal,
+        },
+      ).catch(() => null),
+    ]);
+
+    if (projRes && projRes.ok) {
+      const projJson = (await projRes.json().catch(() => ({}))) as {
+        authorizedDomains?: string[];
+      };
+      if (Array.isArray(projJson.authorizedDomains)) {
+        authorizedDomains = projJson.authorizedDomains.filter(
+          (d): d is string => typeof d === 'string',
+        );
+      }
+    }
+
+    if (emailRes) {
+      const emailJson = (await emailRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      const errMsg = String(emailJson?.error?.message || '').toUpperCase();
+      if (
+        emailRes.ok ||
+        errMsg.includes('INVALID_LOGIN_CREDENTIALS') ||
+        errMsg.includes('EMAIL_NOT_FOUND') ||
+        errMsg.includes('INVALID_PASSWORD') ||
+        errMsg.includes('USER_DISABLED')
+      ) {
+        emailEnabled = true;
+      }
+    }
+
+    if (msRes && msRes.ok) {
+      microsoftEnabled = true;
+    }
+
+    if (ghRes && ghRes.ok) {
+      githubEnabled = true;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const payload = {
+    checkedAt,
+    authorizedDomains,
+    emailEnabled,
+    microsoftEnabled,
+    githubEnabled,
+  };
+  cachedAuthProbe = { timestampMs: now, payload };
+  return payload;
+}
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, model: GEMINI_MODEL });
+  });
+
+  app.get('/api/auth-status', async (_req, res) => {
+    try {
+      const status = await probeFirebaseAuthProvidersOnServer();
+      res.json(status);
+    } catch {
+      res.json({
+        checkedAt: new Date().toISOString(),
+        authorizedDomains: [],
+        emailEnabled: false,
+        microsoftEnabled: false,
+        githubEnabled: false,
+      });
+    }
   });
 
   app.post('/api/analyze', async (req, res) => {
@@ -172,8 +425,7 @@ async function createServer() {
         ? `Analiza esta captura de pantalla (${safeContext}) buscando estafas, phishing, URLs falsas o ingeniería social.`
         : 'Analiza esta captura de pantalla en busca de estafas, phishing, URLs falsas o ingeniería social.';
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateWithFallback(ai, GEMINI_MODEL, {
         contents: {
           parts: [
             {
@@ -223,7 +475,7 @@ async function createServer() {
       const normalized = normalizeSecurityAnalysis(parsed);
       res.json(normalized);
     } catch (err) {
-      const mapped = getFriendlyApiError(err);
+      const mapped = getFriendlyApiError(err, 'image');
       res.status(mapped.status).json({
         titulo: mapped.titulo,
         detalles: mapped.detalles,
@@ -268,8 +520,7 @@ async function createServer() {
         },
       });
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateWithFallback(ai, GEMINI_MODEL, {
         contents: `Analiza la siguiente URL, correo o mensaje recibido en Windows en busca de phishing, estafa, suplantación o ingeniería social:\n\n${content.trim().slice(0, 4000)}`,
         config: {
           systemInstruction: SHIELDGUARD_SYSTEM_INSTRUCTION,
@@ -304,7 +555,7 @@ async function createServer() {
       const parsed = JSON.parse(rawText);
       res.json(normalizeSecurityAnalysis(parsed));
     } catch (err) {
-      const mapped = getFriendlyApiError(err);
+      const mapped = getFriendlyApiError(err, 'text');
       res.status(mapped.status).json({
         titulo: mapped.titulo,
         detalles: mapped.detalles,
@@ -324,7 +575,7 @@ async function createServer() {
         return;
       }
 
-      const { message, history } = req.body ?? {};
+      const { message, history, mode, systemContext } = req.body ?? {};
       if (!message || typeof message !== 'string' || !message.trim()) {
         res.status(400).json({
           titulo: 'Mensaje vacío',
@@ -366,11 +617,18 @@ async function createServer() {
         },
       ];
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_CHAT_MODEL,
+      const addendum = buildShieldBotPromptAddendum(
+        typeof mode === 'string' ? mode : undefined,
+        typeof systemContext === 'string' ? systemContext : undefined,
+      );
+      const fullSystemInstruction = addendum
+        ? `${SHIELDBOT_SYSTEM_INSTRUCTION}\n\n${addendum}`
+        : SHIELDBOT_SYSTEM_INSTRUCTION;
+
+      const response = await generateWithFallback(ai, GEMINI_CHAT_MODEL, {
         contents,
         config: {
-          systemInstruction: SHIELDBOT_SYSTEM_INSTRUCTION,
+          systemInstruction: fullSystemInstruction,
         },
       });
 
@@ -380,7 +638,7 @@ async function createServer() {
       }
       res.json({ reply });
     } catch (err) {
-      const mapped = getFriendlyApiError(err);
+      const mapped = getFriendlyApiError(err, 'chat');
       res.status(mapped.status).json({
         titulo: mapped.titulo,
         message: mapped.detalles.join(' '),

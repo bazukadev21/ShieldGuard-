@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUTH_COMING_SOON_MESSAGE,
+  deriveAuthAvailabilityState,
   getProviderDisplayMeta,
   isValidAuthEmail,
   mapFirebaseAuthErrorToSpanish,
@@ -87,7 +89,10 @@ test('mapFirebaseAuthErrorToSpanish translates Firebase codes into clear Spanish
     mapFirebaseAuthErrorToSpanish('auth/user-cancelled', 'Microsoft').includes('canceló'),
   );
   assert.ok(
-    mapFirebaseAuthErrorToSpanish('auth/operation-not-allowed', 'Microsoft').includes('Client ID'),
+    mapFirebaseAuthErrorToSpanish('auth/operation-not-allowed', 'Microsoft').includes('Firebase Console'),
+  );
+  assert.ok(
+    mapFirebaseAuthErrorToSpanish('PASSWORD_LOGIN_DISABLED').includes('pendiente'),
   );
   assert.ok(
     mapFirebaseAuthErrorToSpanish('auth/operation-not-supported-in-this-environment').includes('HTTP'),
@@ -96,3 +101,46 @@ test('mapFirebaseAuthErrorToSpanish translates Firebase codes into clear Spanish
   assert.ok(mapFirebaseAuthErrorToSpanish('auth/cancelled-popup-request').includes('canceló'));
   assert.equal(PROTECTED_FEATURE_LABELS.assistant, 'ShieldBot AI');
 });
+
+test('deriveAuthAvailabilityState marks allDisabled when providers are disabled and unlocks when enabled', () => {
+  const disabledState = deriveAuthAvailabilityState({
+    checkedAt: '2026-12-15T12:00:00.000Z',
+    hostname: 'localhost',
+    authorizedDomains: ['resonant-nebula-tpz3c.firebaseapp.com'],
+    emailEnabled: false,
+    microsoftEnabled: false,
+    githubEnabled: false,
+  });
+  assert.equal(disabledState.allDisabled, true);
+  assert.equal(disabledState.providers.email, false);
+  assert.equal(disabledState.providers.microsoft, false);
+  assert.equal(disabledState.providers.github, false);
+  assert.equal(disabledState.reason, AUTH_COMING_SOON_MESSAGE);
+
+  const emailOnlyOnLocalhost = deriveAuthAvailabilityState({
+    checkedAt: '2026-12-15T12:00:00.000Z',
+    hostname: 'localhost',
+    authorizedDomains: ['resonant-nebula-tpz3c.firebaseapp.com'],
+    emailEnabled: true,
+    microsoftEnabled: true,
+    githubEnabled: false,
+  });
+  assert.equal(emailOnlyOnLocalhost.allDisabled, false);
+  assert.equal(emailOnlyOnLocalhost.providers.email, true);
+  assert.equal(emailOnlyOnLocalhost.providers.microsoft, false);
+
+  const fullEnabled = deriveAuthAvailabilityState({
+    checkedAt: '2026-12-15T12:00:00.000Z',
+    hostname: 'localhost',
+    authorizedDomains: ['localhost', 'resonant-nebula-tpz3c.firebaseapp.com'],
+    emailEnabled: true,
+    microsoftEnabled: true,
+    githubEnabled: true,
+  });
+  assert.equal(fullEnabled.allDisabled, false);
+  assert.equal(fullEnabled.authorizedDomainOk, true);
+  assert.equal(fullEnabled.providers.email, true);
+  assert.equal(fullEnabled.providers.microsoft, true);
+  assert.equal(fullEnabled.providers.github, true);
+});
+

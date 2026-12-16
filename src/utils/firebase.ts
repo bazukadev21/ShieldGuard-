@@ -19,7 +19,6 @@ import {
 import {
   doc,
   getDoc,
-  getDocFromServer,
   getFirestore,
   serverTimestamp,
   setDoc,
@@ -27,7 +26,13 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { AuthActionResult } from '../components/AuthRequiredModal';
-import { mapFirebaseAuthErrorToSpanish, validateDisplayNameDraft } from './authValidation';
+import {
+  AUTH_COMING_SOON_MESSAGE,
+  deriveAuthAvailabilityState,
+  mapFirebaseAuthErrorToSpanish,
+  validateDisplayNameDraft,
+  type FirebaseProviderAvailability,
+} from './authValidation';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -87,18 +92,81 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
+let cachedAvailability: {
+  timestampMs: number;
+  value: FirebaseProviderAvailability;
+} | null = null;
+const CLIENT_AVAILABILITY_TTL_MS = 45_000;
 
-if (typeof window !== 'undefined') {
-  void testConnection();
+export async function checkFirebaseAuthAvailability(
+  forceRefresh = false,
+): Promise<FirebaseProviderAvailability> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedAvailability &&
+    now - cachedAvailability.timestampMs < CLIENT_AVAILABILITY_TTL_MS
+  ) {
+    return cachedAvailability.value;
+  }
+
+  const hostname =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'localhost';
+
+  try {
+    let rawProbe: {
+      checkedAt?: string;
+      authorizedDomains?: string[];
+      emailEnabled?: boolean;
+      microsoftEnabled?: boolean;
+      githubEnabled?: boolean;
+    } | null = null;
+
+    if (typeof window !== 'undefined' && window.shieldGuardElectron?.getAuthStatus) {
+      rawProbe = await window.shieldGuardElectron.getAuthStatus();
+    } else if (typeof fetch !== 'undefined') {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await fetch('/api/auth-status', { signal: controller.signal });
+        if (res.ok) {
+          rawProbe = (await res.json()) as typeof rawProbe;
+        }
+      } finally {
+        clearTimeout(tid);
+      }
+    }
+
+    if (rawProbe) {
+      const derived = deriveAuthAvailabilityState({
+        checkedAt: rawProbe.checkedAt || new Date(now).toISOString(),
+        hostname,
+        authorizedDomains: Array.isArray(rawProbe.authorizedDomains)
+          ? rawProbe.authorizedDomains
+          : [],
+        emailEnabled: Boolean(rawProbe.emailEnabled),
+        microsoftEnabled: Boolean(rawProbe.microsoftEnabled),
+        githubEnabled: Boolean(rawProbe.githubEnabled),
+      });
+      cachedAvailability = { timestampMs: now, value: derived };
+      return derived;
+    }
+  } catch {
+    // Fallback to safe pending state if probe fails
+  }
+
+  const fallback = deriveAuthAvailabilityState({
+    checkedAt: new Date(now).toISOString(),
+    hostname,
+    authorizedDomains: [],
+    emailEnabled: false,
+    microsoftEnabled: false,
+    githubEnabled: false,
+  });
+  cachedAvailability = { timestampMs: now, value: fallback };
+  return fallback;
 }
 
 export function isFirebaseUserVerifiedForAccess(user: User | null): boolean {
@@ -240,6 +308,13 @@ export async function signInWithFirebaseEmail(
   email: string,
   password: string,
 ): Promise<AuthActionResult> {
+  const availability = await checkFirebaseAuthAvailability();
+  if (!availability.providers.email) {
+    return {
+      ok: false,
+      message: availability.reason || AUTH_COMING_SOON_MESSAGE,
+    };
+  }
   try {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     if (!cred.user.emailVerified) {
@@ -261,6 +336,13 @@ export async function signUpWithFirebaseEmail(
   email: string,
   password: string,
 ): Promise<AuthActionResult> {
+  const availability = await checkFirebaseAuthAvailability();
+  if (!availability.providers.email) {
+    return {
+      ok: false,
+      message: availability.reason || AUTH_COMING_SOON_MESSAGE,
+    };
+  }
   try {
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
     await sendEmailVerification(cred.user);
@@ -322,6 +404,13 @@ export function createMicrosoftAuthProvider(): OAuthProvider {
 }
 
 export async function signInWithFirebaseMicrosoft(): Promise<AuthActionResult> {
+  const availability = await checkFirebaseAuthAvailability();
+  if (!availability.providers.microsoft) {
+    return {
+      ok: false,
+      message: availability.reason || AUTH_COMING_SOON_MESSAGE,
+    };
+  }
   try {
     const provider = createMicrosoftAuthProvider();
     const cred = await signInWithPopup(auth, provider);
@@ -333,6 +422,13 @@ export async function signInWithFirebaseMicrosoft(): Promise<AuthActionResult> {
 }
 
 export async function signInWithFirebaseGithub(): Promise<AuthActionResult> {
+  const availability = await checkFirebaseAuthAvailability();
+  if (!availability.providers.github) {
+    return {
+      ok: false,
+      message: availability.reason || AUTH_COMING_SOON_MESSAGE,
+    };
+  }
   try {
     const provider = new GithubAuthProvider();
     provider.addScope('user:email');

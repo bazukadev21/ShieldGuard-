@@ -17,8 +17,11 @@ import {
 } from 'lucide-react';
 import type { AuthActionResult } from './AuthRequiredModal';
 import {
+  AUTH_COMING_SOON_MESSAGE,
+  AUTH_COMING_SOON_TITLE,
   getProviderDisplayMeta,
   validateDisplayNameDraft,
+  type FirebaseProviderAvailability,
 } from '../utils/authValidation';
 import {
   fetchUserProfileDocument,
@@ -28,6 +31,7 @@ import {
 export interface ProfilePanelProps {
   firebaseUser: FirebaseUser | null;
   isAuthenticated: boolean;
+  authAvailability?: FirebaseProviderAvailability;
   totalScans: number;
   blockedThreats: number;
   autoShield: boolean;
@@ -90,6 +94,7 @@ const UPCOMING_PROFILE_FEATURES = [
 export function ProfilePanel({
   firebaseUser,
   isAuthenticated,
+  authAvailability,
   totalScans,
   blockedThreats,
   autoShield,
@@ -98,6 +103,8 @@ export function ProfilePanel({
   onSignOut,
   onProfileUpdated,
 }: ProfilePanelProps) {
+  const microsoftEnabled = Boolean(authAvailability?.providers.microsoft);
+  const isComingSoon = Boolean(authAvailability?.allDisabled ?? true);
   const activeProviderId = isAuthenticated
     ? firebaseUser?.providerData?.[0]?.providerId || 'password'
     : null;
@@ -302,15 +309,17 @@ export function ProfilePanel({
               <>
                 <button
                   type="button"
-                  disabled={isConnectingMicrosoft}
+                  disabled={isConnectingMicrosoft || !microsoftEnabled}
                   onClick={() => void handleMicrosoftClick()}
-                  className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-[#0C1631] via-[#101C3D] to-[#17123D] px-4 py-2.5 text-xs sm:text-sm font-bold tracking-wide text-white shadow-[0_0_24px_-6px_rgba(34,211,238,0.65)] transition-all hover:border-cyan-300 hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2.5 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-[#0C1631] via-[#101C3D] to-[#17123D] px-4 py-2.5 text-xs sm:text-sm font-bold tracking-wide text-white shadow-[0_0_24px_-6px_rgba(34,211,238,0.65)] transition-all hover:border-cyan-300 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
                 >
                   <MicrosoftMark className="h-4 w-4 shrink-0" />
                   <span>
                     {isConnectingMicrosoft
                       ? 'Conectando con Microsoft...'
-                      : 'CONTINUAR CON MICROSOFT'}
+                      : microsoftEnabled
+                        ? 'CONTINUAR CON MICROSOFT'
+                        : 'MICROSOFT (PRÓXIMAMENTE)'}
                   </span>
                 </button>
 
@@ -321,7 +330,7 @@ export function ProfilePanel({
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-400/40 bg-[#0D0821]/85 px-4 py-2.5 text-xs sm:text-sm font-semibold text-violet-200 transition-colors hover:border-violet-300 hover:text-white disabled:opacity-60 whitespace-nowrap"
                 >
                   <KeyRound className="h-4 w-4 text-violet-300" />
-                  <span>Iniciar sesión con Correo</span>
+                  <span>{isComingSoon ? 'Estado de acceso' : 'Iniciar sesión con Correo'}</span>
                 </button>
               </>
             ) : (
@@ -336,6 +345,16 @@ export function ProfilePanel({
             )}
           </div>
         </div>
+
+        {!isAuthenticated && isComingSoon && (
+          <div
+            role="status"
+            className="relative z-10 mt-5 rounded-xl border border-violet-400/40 bg-violet-950/35 px-4 py-3 text-xs leading-relaxed text-slate-200"
+          >
+            <span className="font-bold text-violet-200">{AUTH_COMING_SOON_TITLE}:</span>{' '}
+            {AUTH_COMING_SOON_MESSAGE}
+          </div>
+        )}
 
         {statusFeedback && (
           <div

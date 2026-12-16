@@ -146,11 +146,90 @@ export function mapFirebaseAuthErrorToSpanish(
   ) {
     return 'Este correo ya está registrado con otro método de acceso. Inicia sesión con ese método primero.';
   }
-  if (code.includes('auth/operation-not-allowed')) {
-    return `El proveedor ${providerLabel || 'OAuth'} aún no está habilitado en Firebase Console -> Authentication -> Sign-in method (falta introducir Client ID y Client Secret). Mientras tanto, puedes usar Correo y contraseña.`;
+  if (code.includes('password_login_disabled')) {
+    return 'El acceso con correo y contraseña aún está pendiente de activación en Firebase Console -> Authentication -> Sign-in method.';
+  }
+  if (code.includes('auth/operation-not-allowed') || code.includes('operation_not_allowed')) {
+    return `El proveedor ${providerLabel || 'de autenticación'} aún no está habilitado en Firebase Console -> Authentication -> Sign-in method.`;
   }
   if (code.includes('auth/network-request-failed')) {
     return 'Error de red al conectar con Firebase o Microsoft. Revisa tu conexión a Internet.';
   }
   return 'No se pudo completar la autenticación. Inténtalo nuevamente en unos segundos.';
 }
+
+export interface FirebaseProviderAvailability {
+  checked: boolean;
+  checkedAt: string | null;
+  allDisabled: boolean;
+  authorizedDomainOk: boolean;
+  hostname: string;
+  providers: {
+    email: boolean;
+    microsoft: boolean;
+    github: boolean;
+  };
+  reason: string | null;
+}
+
+export const AUTH_COMING_SOON_TITLE = 'INICIO DE SESIÓN PRÓXIMAMENTE';
+export const AUTH_COMING_SOON_MESSAGE =
+  'Estamos mejorando nuestro sistema de autenticación para ofrecerte una experiencia segura';
+
+export const DEFAULT_AUTH_AVAILABILITY_PENDING: FirebaseProviderAvailability = {
+  checked: false,
+  checkedAt: null,
+  allDisabled: true,
+  authorizedDomainOk: false,
+  hostname: '',
+  providers: {
+    email: false,
+    microsoft: false,
+    github: false,
+  },
+  reason: AUTH_COMING_SOON_MESSAGE,
+};
+
+export function deriveAuthAvailabilityState(input: {
+  checkedAt: string;
+  hostname: string;
+  authorizedDomains: string[];
+  emailEnabled: boolean;
+  microsoftEnabled: boolean;
+  githubEnabled: boolean;
+}): FirebaseProviderAvailability {
+  const cleanHost = input.hostname.trim().toLowerCase();
+  const normalizedDomains = input.authorizedDomains.map((d) => d.trim().toLowerCase());
+  const authorizedDomainOk =
+    cleanHost.length === 0 ||
+    normalizedDomains.some(
+      (domain) => cleanHost === domain || cleanHost.endsWith(`.${domain}`),
+    );
+
+  const email = Boolean(input.emailEnabled);
+  const microsoft = Boolean(input.microsoftEnabled && authorizedDomainOk);
+  const github = Boolean(input.githubEnabled && authorizedDomainOk);
+  const allDisabled = !email && !microsoft && !github;
+
+  let reason: string | null = null;
+  if (allDisabled) {
+    reason = AUTH_COMING_SOON_MESSAGE;
+  } else if (!authorizedDomainOk && (input.microsoftEnabled || input.githubEnabled)) {
+    reason = `El dominio actual (${cleanHost}) aún no está autorizado en Firebase Authentication para OAuth.`;
+  }
+
+  return {
+    checked: true,
+    checkedAt: input.checkedAt,
+    allDisabled,
+    authorizedDomainOk,
+    hostname: cleanHost,
+    providers: {
+      email,
+      microsoft,
+      github,
+    },
+    reason,
+  };
+}
+

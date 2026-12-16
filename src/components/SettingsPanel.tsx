@@ -14,6 +14,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { MONITORED_APPS } from '../utils/analysis';
+import {
+  AUTH_COMING_SOON_MESSAGE,
+  AUTH_COMING_SOON_TITLE,
+  type FirebaseProviderAvailability,
+} from '../utils/authValidation';
 
 interface SettingsPanelProps {
   mode?: 'protection' | 'settings' | 'all';
@@ -37,6 +42,7 @@ interface SettingsPanelProps {
   userEmail?: string | null;
   isAuthenticated?: boolean;
   emailVerified?: boolean;
+  authAvailability?: FirebaseProviderAvailability;
   onOpenSignIn?: () => void;
   onSignOut?: () => void;
   onResendVerification?: () => Promise<void>;
@@ -64,6 +70,7 @@ export function SettingsPanel({
   userEmail = null,
   isAuthenticated = false,
   emailVerified = false,
+  authAvailability,
   onOpenSignIn,
   onSignOut,
   onResendVerification,
@@ -454,8 +461,14 @@ export function SettingsPanel({
                 </div>
               ) : (
                 <div className="mt-3 space-y-3">
+                  {authAvailability?.allDisabled !== false && (
+                    <div className="rounded-xl border border-violet-400/40 bg-violet-950/35 px-3.5 py-2.5 text-xs leading-relaxed text-slate-200">
+                      <p className="font-bold text-violet-200">{AUTH_COMING_SOON_TITLE}</p>
+                      <p className="mt-0.5 text-slate-300">{AUTH_COMING_SOON_MESSAGE}</p>
+                    </div>
+                  )}
                   <p className="text-xs leading-relaxed text-slate-300/85">
-                    Actualmente usas ShieldGuard AI en modo invitado gratuito. Inicia sesión con correo, Microsoft o GitHub para habilitar las funciones avanzadas de inteligencia artificial.
+                    Actualmente usas ShieldGuard AI en modo invitado gratuito. Las funciones básicas y de monitoreo local permanecen disponibles sin cuenta.
                   </p>
                   {onOpenSignIn && (
                     <button
@@ -464,7 +477,11 @@ export function SettingsPanel({
                       className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-cyan-500 px-4 py-2 text-xs font-bold text-white shadow-[0_0_20px_-6px_rgba(168,85,247,0.75)] hover:brightness-110"
                     >
                       <UserCheck className="h-3.5 w-3.5" />
-                      <span>Iniciar sesión o crear cuenta</span>
+                      <span>
+                        {authAvailability?.allDisabled !== false
+                          ? 'Ver estado de acceso'
+                          : 'Iniciar sesión o crear cuenta'}
+                      </span>
                     </button>
                   )}
                 </div>

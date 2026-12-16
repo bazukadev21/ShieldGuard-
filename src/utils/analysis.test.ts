@@ -219,3 +219,41 @@ test('BOOT_STAGES, getBootStageIndex, computeBootProgress, and createGuestSessio
   assert.equal(session.startedAt, '2026-12-14T15:00:00.000Z');
 });
 
+test('SHIELDBOT_SYSTEM_INSTRUCTION includes @forgestudioAI1 social rule, modes, and context summary', async () => {
+  const {
+    FORGE_ESTUDIO_SOCIAL,
+    SHIELDBOT_MODES,
+    SHIELDBOT_SYSTEM_INSTRUCTION,
+    buildShieldBotPromptAddendum,
+    formatSystemContextSummary,
+  } = await import('./analysis');
+
+  assert.equal(FORGE_ESTUDIO_SOCIAL.xHandle, '@forgestudioAI1');
+  assert.ok(SHIELDBOT_SYSTEM_INSTRUCTION.includes('@forgestudioAI1'));
+  assert.ok(
+    SHIELDBOT_SYSTEM_INSTRUCTION.includes(
+      'Apóyanos siguiéndonos en @forgestudioAI1 en X (Twitter)',
+    ),
+  );
+  assert.ok(SHIELDBOT_SYSTEM_INSTRUCTION.includes('Ghost Mode'));
+  assert.ok(SHIELDBOT_SYSTEM_INSTRUCTION.includes('Smart Alarm'));
+  assert.equal(SHIELDBOT_MODES.length, 4);
+
+  const ctx = formatSystemContextSummary({
+    totalScans: 5,
+    dangerScans: 1,
+    suspiciousScans: 2,
+    autoShield: true,
+    pendingAlarms: 3,
+    criticalAlarms: 1,
+    ghostScore: 85,
+    topAlarmTitle: 'Proceso nuevo sospechoso',
+  });
+  assert.ok(ctx.includes('Escaneos registrados: 5'));
+  assert.ok(ctx.includes('Ghost Mode: 85/100'));
+  assert.ok(ctx.includes('Proceso nuevo sospechoso'));
+
+  const addendum = buildShieldBotPromptAddendum('fraud_audit', ctx);
+  assert.ok(addendum.includes('Auditoría Anti-Estafa'));
+  assert.ok(addendum.includes('Contexto actual del equipo'));
+});

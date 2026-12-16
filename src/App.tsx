@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BellRing,
   Bot,
   BrainCircuit,
   ClipboardPaste,
+  EyeOff,
   History,
   Home,
   Lightbulb,
@@ -17,8 +19,10 @@ import {
   Upload,
   UserCircle2,
 } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { AiAssistantPanel } from './components/AiAssistantPanel';
+import { AlertCenterPanel } from './components/AlertCenterPanel';
 import {
   AuthRequiredModal,
   type AuthHandlers,
@@ -27,6 +31,7 @@ import {
 import { CyberBackdrop } from './components/CyberBackdrop';
 import { FeedbackPanel } from './components/FeedbackPanel';
 import { ForgeStudioPanel } from './components/ForgeStudioPanel';
+import { GhostModePanel } from './components/GhostModePanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { HomeDashboard } from './components/HomeDashboard';
 import { ProfilePanel } from './components/ProfilePanel';
@@ -38,6 +43,7 @@ import { WelcomeScreen } from './components/WelcomeScreen';
 import {
   DEFAULT_ALLOWLIST,
   DEFAULT_SEED_FEEDBACK,
+  formatSystemContextSummary,
   isMonitoredWindowTitle,
   MONITORED_APPS,
   normalizeSecurityAnalysis,
@@ -50,12 +56,17 @@ import {
   type SecurityAnalysis,
 } from './utils/analysis';
 import {
+  DEFAULT_AUTH_AVAILABILITY_PENDING,
+  type FirebaseProviderAvailability,
+} from './utils/authValidation';
+import {
   captureScreenFrame,
   generatePhishingSampleFrame,
   readImageFileAsFrame,
   type CapturedFrame,
 } from './utils/capture';
 import {
+  checkFirebaseAuthAvailability,
   completeFirebaseRedirectIfPresent,
   isFirebaseUserVerifiedForAccess,
   resendFirebaseVerificationEmail,
@@ -67,11 +78,30 @@ import {
   signUpWithFirebaseEmail,
   subscribeToFirebaseAuth,
 } from './utils/firebase';
+import {
+  computeMuteUntilIso,
+  countPendingAlarms,
+  DEFAULT_SMART_ALARM_SETTINGS,
+  isAlarmMuted,
+  mergeOrDeduplicateAlarms,
+  playSmartAlarmChime,
+  type GhostModeReport,
+  type SmartAlarmAlert,
+  type SmartAlarmCheckOutcome,
+  type SmartAlarmSettings,
+} from './utils/ghostAndAlarm';
+import { usePrefersReducedMotion } from './utils/usePrefersReducedMotion';
+import {
+  executeGhostModeAudit,
+  executeSmartAlarmSweep,
+} from './utils/windowsMonitorClient';
 
 type ActiveTab =
   | 'home'
   | 'analysis'
   | 'assistant'
+  | 'ghost'
+  | 'alerts'
   | 'protection'
   | 'history'
   | 'feedback'
@@ -85,6 +115,8 @@ const ENABLED_APPS_STORAGE_KEY = 'shieldguard_enabled_apps_v1';
 const CHAT_STORAGE_KEY = 'shieldguard_chat_history_v1';
 const FEEDBACK_STORAGE_KEY = 'shieldguard_feedback_items_v1';
 const GUEST_SESSION_STORAGE_KEY = 'shieldguard_guest_session_v1';
+const SMART_ALERTS_STORAGE_KEY = 'shieldguard_smart_alarms_v1';
+const SMART_ALARM_SETTINGS_STORAGE_KEY = 'shieldguard_smart_alarm_settings_v1';
 const AUTO_SHIELD_INTERVAL_SEC = 20;
 
 type ScreenPhase = 'splash' | 'welcome' | 'dashboard';
@@ -97,6 +129,8 @@ const NAV_ITEMS: {
   { id: 'home', label: 'Inicio', Icon: Home },
   { id: 'analysis', label: 'Análisis', Icon: ScanSearch },
   { id: 'assistant', label: 'Asistente IA', Icon: Bot },
+  { id: 'ghost', label: 'Ghost Mode', Icon: EyeOff },
+  { id: 'alerts', label: 'Centro de Alertas', Icon: BellRing },
   { id: 'protection', label: 'Protección', Icon: Shield },
   { id: 'history', label: 'Historial', Icon: History },
   { id: 'feedback', label: 'Sugerencias', Icon: Lightbulb },
@@ -106,6 +140,7 @@ const NAV_ITEMS: {
 ];
 
 export default function App() {
+  const prefersReducedMotion = usePrefersReducedMotion();
   const isElectron = Boolean(window.shieldGuardElectron?.isElectron);
 
   const [screenPhase, setScreenPhase] = useState<ScreenPhase>(() => {
@@ -187,6 +222,9 @@ export default function App() {
   const [electronConfigStatus, setElectronConfigStatus] = useState<string>('');
 
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authAvailability, setAuthAvailability] = useState<FirebaseProviderAvailability>(
+    DEFAULT_AUTH_AVAILABILITY_PENDING,
+  );
   const [profileDisplayNameOverride, setProfileDisplayNameOverride] = useState<string | null>(
     null,
   );
@@ -196,15 +234,61 @@ export default function App() {
     featureLabel?: string;
   }>({ open: false, initialView: 'gate' });
 
+  // Ghost Mode + Smart Alarm state
+  const [ghostReport, setGhostReport] = useState<GhostModeReport | null>(null);
+  const [isAuditingGhost, setIsAuditingGhost] = useState(false);
+
+  const [smartAlarmSettings, setSmartAlarmSettings] = useState<SmartAlarmSettings>(() => {
+    try {
+      const saved = localStorage.getItem(SMART_ALARM_SETTINGS_STORAGE_KEY);
+      if (!saved) return DEFAULT_SMART_ALARM_SETTINGS;
+      const parsed = JSON.parse(saved) as Partial<SmartAlarmSettings>;
+      return {
+        ...DEFAULT_SMART_ALARM_SETTINGS,
+        ...parsed,
+        enabledSources: {
+          ...DEFAULT_SMART_ALARM_SETTINGS.enabledSources,
+          ...(parsed.enabledSources || {}),
+        },
+        watchedFolders: Array.isArray(parsed.watchedFolders) ? parsed.watchedFolders : [],
+      };
+    } catch {
+      return DEFAULT_SMART_ALARM_SETTINGS;
+    }
+  });
+
+  const [smartAlerts, setSmartAlerts] = useState<SmartAlarmAlert[]>(() => {
+    try {
+      const saved = localStorage.getItem(SMART_ALERTS_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as SmartAlarmAlert[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [smartAlarmLastCheckedAt, setSmartAlarmLastCheckedAt] = useState<string | null>(null);
+  const [smartAlarmModeLabel, setSmartAlarmModeLabel] = useState<string>(
+    isElectron
+      ? 'Comprobación periódica en Windows 10/11'
+      : 'Comprobación periódica web (sensores Windows requieren .exe)',
+  );
+  const [smartAlarmOutcomes, setSmartAlarmOutcomes] = useState<SmartAlarmCheckOutcome[]>([]);
+  const [isSweepingAlarms, setIsSweepingAlarms] = useState(false);
+  const [alarmToastBanner, setAlarmToastBanner] = useState<SmartAlarmAlert | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isScanningRef = useRef<boolean>(false);
   isScanningRef.current = isScanning;
-  const pendingAuthActionRef = useRef<(() => void) | null>(null);
+  const isSweepingAlarmsRef = useRef<boolean>(false);
+  isSweepingAlarmsRef.current = isSweepingAlarms;
+  const smartAlarmSnapshotRef = useRef<Record<string, unknown>>({});
+  const smartAlarmSettingsRef = useRef<SmartAlarmSettings>(smartAlarmSettings);
+  smartAlarmSettingsRef.current = smartAlarmSettings;
 
   const isAuthenticated = isFirebaseUserVerifiedForAccess(firebaseUser);
 
   useEffect(() => {
     void completeFirebaseRedirectIfPresent();
+    void checkFirebaseAuthAvailability().then(setAuthAvailability);
     const unsubscribe = subscribeToFirebaseAuth((user) => {
       setFirebaseUser(user);
       setProfileDisplayNameOverride(null);
@@ -214,7 +298,8 @@ export default function App() {
 
   const authHandlers: AuthHandlers = useMemo(
     () => ({
-      isConfigured: true,
+      isConfigured: !authAvailability.allDisabled,
+      availability: authAvailability,
       userEmail: firebaseUser?.email ?? null,
       emailVerified: Boolean(firebaseUser?.emailVerified),
       signInWithEmail: signInWithFirebaseEmail,
@@ -224,56 +309,26 @@ export default function App() {
       signInWithMicrosoft: signInWithFirebaseMicrosoft,
       signInWithGithub: signInWithFirebaseGithub,
     }),
-    [firebaseUser],
-  );
-
-  const requireAuthForFeature = useCallback(
-    (action: () => void, featureLabel: string) => {
-      if (isAuthenticated) {
-        action();
-        return;
-      }
-      pendingAuthActionRef.current = action;
-      setAuthModal({
-        open: true,
-        initialView: 'gate',
-        featureLabel,
-      });
-    },
-    [isAuthenticated],
+    [firebaseUser, authAvailability],
   );
 
   const handleCloseAuthModal = useCallback(() => {
-    pendingAuthActionRef.current = null;
     setAuthModal((prev) => ({ ...prev, open: false }));
   }, []);
 
   const handleAuthSuccess = useCallback(() => {
     setAuthModal((prev) => ({ ...prev, open: false }));
     setScreenPhase('dashboard');
-    const pending = pendingAuthActionRef.current;
-    pendingAuthActionRef.current = null;
-    if (pending) pending();
   }, []);
 
   const handleSignOut = useCallback(async () => {
     await signOutFromFirebase().catch(() => {});
     setAutoShield(false);
-    if (activeTab === 'assistant') {
-      setActiveTab('home');
-    }
-  }, [activeTab]);
+  }, []);
 
-  const navigateToTab = useCallback(
-    (tab: ActiveTab) => {
-      if (tab === 'assistant') {
-        requireAuthForFeature(() => setActiveTab('assistant'), 'ShieldBot AI');
-        return;
-      }
-      setActiveTab(tab);
-    },
-    [requireAuthForFeature],
-  );
+  const navigateToTab = useCallback((tab: ActiveTab) => {
+    setActiveTab(tab);
+  }, []);
 
   const handleSplashComplete = useCallback(() => {
     setScreenPhase('welcome');
@@ -328,6 +383,119 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [feedbackItems]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SMART_ALERTS_STORAGE_KEY, JSON.stringify(smartAlerts.slice(0, 80)));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [smartAlerts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SMART_ALARM_SETTINGS_STORAGE_KEY,
+        JSON.stringify(smartAlarmSettings),
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [smartAlarmSettings]);
+
+  const handleActivateGhostMode = useCallback(async () => {
+    if (isAuditingGhost) return;
+    setIsAuditingGhost(true);
+    try {
+      const report = await executeGhostModeAudit(authAvailability);
+      setGhostReport(report);
+    } finally {
+      setIsAuditingGhost(false);
+    }
+  }, [isAuditingGhost, authAvailability]);
+
+  const runSmartAlarmCheck = useCallback(async () => {
+    if (isSweepingAlarmsRef.current) return;
+    isSweepingAlarmsRef.current = true;
+    setIsSweepingAlarms(true);
+    try {
+      const currentSettings = smartAlarmSettingsRef.current;
+      const result = await executeSmartAlarmSweep(
+        smartAlarmSnapshotRef.current,
+        currentSettings,
+      );
+      smartAlarmSnapshotRef.current = result.nextStateSnapshot;
+      setSmartAlarmLastCheckedAt(result.checkedAt);
+      setSmartAlarmModeLabel(result.monitoringModeLabel);
+      setSmartAlarmOutcomes(result.outcomes);
+
+      if (result.candidates.length > 0) {
+        let freshlyTriggered: SmartAlarmAlert[] = [];
+        setSmartAlerts((prev) => {
+          const merged = mergeOrDeduplicateAlarms(prev, result.candidates);
+          freshlyTriggered = merged.newlyTriggered;
+          return merged.alerts;
+        });
+
+        // Wait microtask so state updater runs before inspecting freshlyTriggered
+        await Promise.resolve();
+        if (
+          freshlyTriggered.length > 0 &&
+          !isAlarmMuted(currentSettings.mutedUntil)
+        ) {
+          const topAlert = freshlyTriggered[0];
+          setAlarmToastBanner(topAlert);
+          if (currentSettings.soundEnabled) {
+            playSmartAlarmChime(topAlert.priority);
+          }
+          if (currentSettings.nativeNotifications) {
+            if (isElectron && window.shieldGuardElectron?.notifySmartAlarm) {
+              void window.shieldGuardElectron.notifySmartAlarm({
+                title: `[${topAlert.priority}] ${topAlert.eventName}`,
+                body: topAlert.recommendation,
+                priority: topAlert.priority,
+              });
+            } else if (
+              typeof Notification !== 'undefined' &&
+              Notification.permission === 'granted'
+            ) {
+              try {
+                new Notification(`[${topAlert.priority}] ${topAlert.eventName}`, {
+                  body: topAlert.recommendation,
+                });
+              } catch {
+                // Ignore browser notification restrictions
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      isSweepingAlarmsRef.current = false;
+      setIsSweepingAlarms(false);
+    }
+  }, [isElectron]);
+
+  useEffect(() => {
+    if (screenPhase !== 'dashboard' || !smartAlarmSettings.enabled) return;
+    const initialTid = window.setTimeout(() => {
+      void runSmartAlarmCheck();
+    }, 1200);
+    const intervalMs = Math.max(15, smartAlarmSettings.intervalSec) * 1000;
+    const timer = window.setInterval(() => {
+      void runSmartAlarmCheck();
+    }, intervalMs);
+
+    return () => {
+      window.clearTimeout(initialTid);
+      window.clearInterval(timer);
+    };
+  }, [
+    screenPhase,
+    smartAlarmSettings.enabled,
+    smartAlarmSettings.intervalSec,
+    runSmartAlarmCheck,
+  ]);
 
   useEffect(() => {
     if (!isElectron || !window.shieldGuardElectron) return;
@@ -503,15 +671,12 @@ export default function App() {
     [analyzeCapturedFrame],
   );
 
-  // Global keyboard shortcut (Ctrl + Shift + S), Ctrl + V clipboard image paste, and Electron IPC hotkey
+  // Global keyboard shortcut (Ctrl + Shift + S), Ctrl + V clipboard image paste, and Electron IPC hotkey (open without requiring sign-in)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        requireAuthForFeature(
-          () => void handleManualScreenScan('Atajo Ctrl+Shift+S'),
-          'Análisis Inteligente de Pantalla',
-        );
+        void handleManualScreenScan('Atajo Ctrl+Shift+S');
       }
     };
 
@@ -531,23 +696,21 @@ export default function App() {
           const file = item.getAsFile();
           if (file) {
             e.preventDefault();
-            requireAuthForFeature(() => {
-              void readImageFileAsFrame(file)
-                .then((frame) => {
-                  frame.sourceLabel = 'Portapapeles (Ctrl + V)';
-                  return analyzeCapturedFrame(frame, true);
-                })
-                .catch(() => {
-                  setErrorBanner({
-                    titulo: 'No se pudo leer la imagen del portapapeles',
-                    detalles: [
-                      'Copia nuevamente una captura con Win + Shift + S o Imprimir Pantalla.',
-                      'Luego presiona Ctrl + V dentro de ShieldGuard AI.',
-                      'También puedes usar el botón Subir Captura.',
-                    ],
-                  });
+            void readImageFileAsFrame(file)
+              .then((frame) => {
+                frame.sourceLabel = 'Portapapeles (Ctrl + V)';
+                return analyzeCapturedFrame(frame, true);
+              })
+              .catch(() => {
+                setErrorBanner({
+                  titulo: 'No se pudo leer la imagen del portapapeles',
+                  detalles: [
+                    'Copia nuevamente una captura con Win + Shift + S o Imprimir Pantalla.',
+                    'Luego presiona Ctrl + V dentro de ShieldGuard AI.',
+                    'También puedes usar el botón Subir Captura.',
+                  ],
                 });
-            }, 'Análisis Visual IA');
+              });
             return;
           }
         }
@@ -558,10 +721,7 @@ export default function App() {
     window.addEventListener('paste', onPaste);
 
     const unsubscribeElectron = window.shieldGuardElectron?.onHotkeyScan((origin) => {
-      requireAuthForFeature(
-        () => void handleManualScreenScan(origin || 'Atajo Global'),
-        'Análisis Inteligente de Pantalla',
-      );
+      void handleManualScreenScan(origin || 'Atajo Global');
     });
 
     return () => {
@@ -569,7 +729,7 @@ export default function App() {
       window.removeEventListener('paste', onPaste);
       if (unsubscribeElectron) unsubscribeElectron();
     };
-  }, [handleManualScreenScan, analyzeCapturedFrame, requireAuthForFeature]);
+  }, [handleManualScreenScan, analyzeCapturedFrame]);
 
   // Smart Auto Shield loop (checks every 20s; in Electron filters by enabledApps window titles)
   useEffect(() => {
@@ -621,13 +781,6 @@ export default function App() {
   };
 
   const handleToggleAutoShield = () => {
-    if (!autoShield) {
-      requireAuthForFeature(
-        () => void executeToggleAutoShield(),
-        'Escudo Automático Inteligente',
-      );
-      return;
-    }
     void executeToggleAutoShield();
   };
 
@@ -713,24 +866,53 @@ export default function App() {
 
   const counts = useMemo(() => summarizeRiskCounts(history), [history]);
   const latestScan = history[0] ?? null;
+  const pendingAlarmCount = useMemo(() => countPendingAlarms(smartAlerts), [smartAlerts]);
+  const systemContextSummary = useMemo(() => {
+    const criticalAlarms = smartAlerts.filter(
+      (a) => a.status !== 'resuelta' && a.priority === 'CRÍTICA',
+    ).length;
+    const topAlarmTitle = smartAlerts.find((a) => a.status !== 'resuelta')?.eventName ?? null;
+    const ghostScore = ghostReport
+      ? Math.round(
+          (ghostReport.verifiedCount /
+            Math.max(1, ghostReport.verifiedCount + ghostReport.attentionCount)) *
+            100,
+        )
+      : null;
+    return formatSystemContextSummary({
+      totalScans: counts.TOTAL,
+      dangerScans: counts.PELIGRO,
+      suspiciousScans: counts.SOSPECHOSO,
+      autoShield,
+      pendingAlarms: pendingAlarmCount,
+      criticalAlarms,
+      ghostScore,
+      topAlarmTitle,
+    });
+  }, [counts, autoShield, pendingAlarmCount, smartAlerts, ghostReport]);
 
   if (screenPhase === 'splash') {
-    return <SplashScreen isElectron={isElectron} onComplete={handleSplashComplete} />;
+    return (
+      <MotionConfig reducedMotion="user">
+        <SplashScreen isElectron={isElectron} onComplete={handleSplashComplete} />
+      </MotionConfig>
+    );
   }
 
   if (screenPhase === 'welcome') {
     return (
-      <>
+      <MotionConfig reducedMotion="user">
         <WelcomeScreen
           isElectron={isElectron}
           onContinueGuest={handleContinueGuest}
-          onOpenSignIn={() =>
+          onOpenSignIn={() => {
+            void checkFirebaseAuthAvailability(true).then(setAuthAvailability);
             setAuthModal({
               open: true,
               initialView: 'login',
               featureLabel: 'Tu cuenta ShieldGuard AI',
-            })
-          }
+            });
+          }}
         />
         <AuthRequiredModal
           open={authModal.open}
@@ -740,13 +922,18 @@ export default function App() {
           onClose={handleCloseAuthModal}
           onAuthSuccess={handleAuthSuccess}
         />
-      </>
+      </MotionConfig>
     );
   }
 
   return (
-    <div className="relative min-h-screen overflow-x-hidden text-slate-100 flex animate-[fadeIn_0.35s_ease-out]">
-      <CyberBackdrop />
+    <MotionConfig reducedMotion="user">
+      <div
+        className={`relative min-h-screen overflow-x-hidden text-slate-100 flex ${
+          prefersReducedMotion ? '' : 'animate-[fadeIn_0.35s_ease-out]'
+        }`}
+      >
+        <CyberBackdrop />
 
       {/* Hidden global file input so "Subir Captura" works from Inicio and Análisis */}
       <input
@@ -783,17 +970,18 @@ export default function App() {
           </button>
 
           {/* Vertical Navigation */}
-          <nav aria-label="Menú principal" className="mt-2 space-y-1.5">
+          <nav aria-label="Menú principal" className="mt-2 space-y-1">
             {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
-              const isForgeItem = id === 'forgestudio';
+              const isVioletAccent =
+                id === 'forgestudio' || id === 'ghost' || id === 'alerts';
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => navigateToTab(id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
-                    isForgeItem
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-all ${
+                    isVioletAccent
                       ? active
                         ? 'border border-violet-400/55 bg-gradient-to-r from-violet-600/35 via-purple-600/20 to-transparent text-slate-100 shadow-[0_0_22px_-6px_rgba(168,85,247,0.75)]'
                         : 'border border-transparent text-slate-300/85 hover:bg-violet-500/12 hover:text-slate-100'
@@ -802,18 +990,25 @@ export default function App() {
                         : 'border border-transparent text-slate-300/80 hover:bg-sky-500/10 hover:text-white'
                   }`}
                 >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      isForgeItem
-                        ? active
-                          ? 'text-violet-300'
-                          : 'text-slate-300/80'
-                        : active
-                          ? 'text-cyan-300'
-                          : 'text-slate-400'
-                    }`}
-                  />
-                  <span>{label}</span>
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        isVioletAccent
+                          ? active
+                            ? 'text-violet-300'
+                            : 'text-slate-300/80'
+                          : active
+                            ? 'text-cyan-300'
+                            : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{label}</span>
+                  </span>
+                  {id === 'alerts' && pendingAlarmCount > 0 && (
+                    <span className="rounded-md border border-amber-400/50 bg-amber-950/60 px-1.5 py-0.5 font-mono tabular-nums text-[10px] font-bold text-amber-200">
+                      {pendingAlarmCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -925,12 +1120,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() =>
-                  requireAuthForFeature(
-                    () => void handleManualScreenScan('Barra Superior'),
-                    'Análisis Inteligente de Pantalla',
-                  )
-                }
+                onClick={() => void handleManualScreenScan('Barra Superior')}
                 disabled={isScanning}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-[0_0_18px_-4px_rgba(34,211,238,0.65)] transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
               >
@@ -943,18 +1133,19 @@ export default function App() {
           {/* Mobile/Tablet Navigation Grid (< lg) */}
           <nav
             aria-label="Navegación móvil"
-            className="grid grid-cols-3 gap-1 border-t border-sky-400/15 px-2.5 py-2 text-[11px] sm:text-xs font-medium lg:hidden"
+            className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 border-t border-sky-400/15 px-2.5 py-2 text-xs font-medium lg:hidden"
           >
             {NAV_ITEMS.map(({ id, label }) => {
               const active = activeTab === id;
-              const isForgeItem = id === 'forgestudio';
+              const isVioletAccent =
+                id === 'forgestudio' || id === 'ghost' || id === 'alerts';
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => navigateToTab(id)}
-                  className={`rounded-lg px-1 py-1.5 text-center transition-colors whitespace-nowrap truncate ${
-                    isForgeItem
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-center transition-colors whitespace-nowrap ${
+                    isVioletAccent
                       ? active
                         ? 'border border-violet-400/55 bg-violet-600/30 text-slate-100'
                         : 'border border-transparent text-slate-300 hover:text-violet-200'
@@ -963,7 +1154,12 @@ export default function App() {
                         : 'border border-transparent text-slate-300'
                   }`}
                 >
-                  {label}
+                  <span>{label}</span>
+                  {id === 'alerts' && pendingAlarmCount > 0 && (
+                    <span className="font-mono tabular-nums text-[10px] font-bold text-amber-300">
+                      ({pendingAlarmCount})
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -971,6 +1167,44 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-[1320px] flex-1 px-5 py-4 lg:px-8 lg:py-4">
+          {alarmToastBanner && (
+            <div
+              role="status"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/45 bg-[#190F1E]/95 p-4 backdrop-blur-md"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold tracking-wide text-amber-300">
+                  SMART ALARM · {alarmToastBanner.priority}
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-white">
+                  {alarmToastBanner.eventName}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-300">
+                  {alarmToastBanner.recommendation}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('alerts');
+                    setAlarmToastBanner(null);
+                  }}
+                  className="rounded-lg border border-violet-400/45 bg-violet-600/25 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-600/40"
+                >
+                  Ver Centro de Alertas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAlarmToastBanner(null)}
+                  className="rounded-lg px-2 py-1.5 text-xs text-slate-400 hover:text-white"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          )}
+
           {errorBanner && (
             <div
               role="alert"
@@ -1006,18 +1240,8 @@ export default function App() {
               history={history}
               enabledApps={enabledApps}
               allowlist={allowlist}
-              onQuickScreenScan={() =>
-                requireAuthForFeature(
-                  () => void handleManualScreenScan('Análisis Rápido'),
-                  'Análisis Rápido IA',
-                )
-              }
-              onUploadClick={() =>
-                requireAuthForFeature(
-                  () => fileInputRef.current?.click(),
-                  'Análisis Visual de Capturas',
-                )
-              }
+              onQuickScreenScan={() => void handleManualScreenScan('Análisis Rápido')}
+              onUploadClick={() => fileInputRef.current?.click()}
               onTestPhishing={() => void handleTestSimulation('phishing')}
               onToggleAutoShield={handleToggleAutoShield}
               onOpenAnalyzerTab={() => setActiveTab('analysis')}
@@ -1050,12 +1274,7 @@ export default function App() {
                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      requireAuthForFeature(
-                        () => void handleManualScreenScan('Centro de Análisis'),
-                        'Análisis Inteligente de Pantalla',
-                      )
-                    }
+                    onClick={() => void handleManualScreenScan('Centro de Análisis')}
                     disabled={isScanning}
                     className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 shadow-[0_0_20px_-4px_rgba(34,211,238,0.6)] transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
@@ -1067,12 +1286,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() =>
-                      requireAuthForFeature(
-                        () => fileInputRef.current?.click(),
-                        'Análisis Visual de Capturas',
-                      )
-                    }
+                    onClick={() => fileInputRef.current?.click()}
                     disabled={isScanning}
                     className="inline-flex items-center gap-2 rounded-xl border border-sky-400/25 bg-[#0E1B33]/80 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-200 transition-colors hover:border-sky-400/50 hover:bg-[#132544] disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
@@ -1110,7 +1324,6 @@ export default function App() {
                   recordAnalysisEntry(analysis, sourceLabel, undefined, false, true)
                 }
                 onError={setErrorBanner}
-                onRequireAuth={requireAuthForFeature}
               />
             </div>
           )}
@@ -1119,9 +1332,78 @@ export default function App() {
             <AiAssistantPanel
               isElectron={isElectron}
               messages={chatMessages}
+              systemContextSummary={systemContextSummary}
+              pendingAlarmCount={pendingAlarmCount}
               onAppendMessage={(msg) => setChatMessages((prev) => [...prev, msg])}
               onClearChat={() => setChatMessages([])}
               onGoToAnalyzer={() => setActiveTab('analysis')}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {activeTab === 'ghost' && (
+            <GhostModePanel
+              isElectron={isElectron}
+              isAuditing={isAuditingGhost}
+              report={ghostReport}
+              onActivateGhostMode={handleActivateGhostMode}
+              onOpenWindowsSettings={(target) => {
+                void window.shieldGuardElectron?.openWindowsSettings?.(target);
+              }}
+            />
+          )}
+
+          {activeTab === 'alerts' && (
+            <AlertCenterPanel
+              isElectron={isElectron}
+              settings={smartAlarmSettings}
+              alerts={smartAlerts}
+              lastCheckedAt={smartAlarmLastCheckedAt}
+              monitoringModeLabel={smartAlarmModeLabel}
+              lastOutcomes={smartAlarmOutcomes}
+              isSweeping={isSweepingAlarms}
+              onRunManualSweep={runSmartAlarmCheck}
+              onUpdateSettings={(updater) => setSmartAlarmSettings(updater)}
+              onMuteForMinutes={(minutes) =>
+                setSmartAlarmSettings((prev) => ({
+                  ...prev,
+                  mutedUntil: computeMuteUntilIso(minutes),
+                }))
+              }
+              onClearMute={() =>
+                setSmartAlarmSettings((prev) => ({
+                  ...prev,
+                  mutedUntil: null,
+                }))
+              }
+              onMarkReviewed={(id) =>
+                setSmartAlerts((prev) =>
+                  prev.map((a) => (a.id === id ? { ...a, status: 'revisada' } : a)),
+                )
+              }
+              onMarkResolved={(id) =>
+                setSmartAlerts((prev) =>
+                  prev.map((a) => (a.id === id ? { ...a, status: 'resuelta' } : a)),
+                )
+              }
+              onClearResolved={() =>
+                setSmartAlerts((prev) => prev.filter((a) => a.status !== 'resuelta'))
+              }
+              onSelectWatchFolder={
+                isElectron && window.shieldGuardElectron?.selectWatchFolder
+                  ? async () => {
+                      const folder = await window.shieldGuardElectron?.selectWatchFolder?.();
+                      if (folder) {
+                        setSmartAlarmSettings((prev) => ({
+                          ...prev,
+                          watchedFolders: prev.watchedFolders.includes(folder)
+                            ? prev.watchedFolders
+                            : [...prev.watchedFolders, folder],
+                        }));
+                      }
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -1171,17 +1453,19 @@ export default function App() {
             <ProfilePanel
               firebaseUser={firebaseUser}
               isAuthenticated={isAuthenticated}
+              authAvailability={authAvailability}
               totalScans={counts.TOTAL}
               blockedThreats={counts.PELIGRO}
               autoShield={autoShield}
               onContinueWithMicrosoft={signInWithFirebaseMicrosoft}
-              onOpenSignIn={() =>
+              onOpenSignIn={() => {
+                void checkFirebaseAuthAvailability(true).then(setAuthAvailability);
                 setAuthModal({
                   open: true,
                   initialView: 'login',
                   featureLabel: 'Tu cuenta ShieldGuard AI',
-                })
-              }
+                });
+              }}
               onSignOut={handleSignOut}
               onProfileUpdated={(newName) => setProfileDisplayNameOverride(newName)}
             />
@@ -1208,13 +1492,15 @@ export default function App() {
               userEmail={firebaseUser?.email ?? null}
               isAuthenticated={isAuthenticated}
               emailVerified={Boolean(firebaseUser?.emailVerified)}
-              onOpenSignIn={() =>
+              authAvailability={authAvailability}
+              onOpenSignIn={() => {
+                void checkFirebaseAuthAvailability(true).then(setAuthAvailability);
                 setAuthModal({
                   open: true,
                   initialView: 'login',
                   featureLabel: 'Tu cuenta ShieldGuard AI',
-                })
-              }
+                });
+              }}
               onSignOut={() => void handleSignOut()}
               onResendVerification={async () => {
                 await resendFirebaseVerificationEmail();
@@ -1241,6 +1527,7 @@ export default function App() {
         onClose={handleCloseAuthModal}
         onAuthSuccess={handleAuthSuccess}
       />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

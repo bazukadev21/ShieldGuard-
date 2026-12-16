@@ -236,7 +236,7 @@ export function WelcomeScreen({
                   </button>
 
                   <p className="mt-2 px-1 text-center text-xs leading-relaxed text-slate-300/85">
-                    Puedes comenzar gratis. Algunas funciones avanzadas requerirán iniciar sesión
+                    Comienza gratis al instante con la IA y todas las herramientas de protección activas.
                   </p>
                 </div>
 
